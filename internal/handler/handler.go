@@ -1,0 +1,438 @@
+package handler
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	"golang.org/x/time/rate"
+
+	"vihi-share-link-service/internal/config"
+	"vihi-share-link-service/internal/codegen"
+	"vihi-share-link-service/internal/feedclient"
+	"vihi-share-link-service/internal/repository"
+)
+
+// Handler serves HTTP endpoints for short links and redirect.
+type Handler struct {
+	cfg        *config.Config
+	repo       *repository.Repository
+	feedClient *feedclient.Client
+	limit      *rateLimitStore
+}
+
+// rateLimitStore holds per-IP per-route limiters (in-memory).
+type rateLimitStore struct {
+	mu     sync.Mutex
+	m      map[string]*rate.Limiter
+	create int
+	redirect int
+	preview int
+}
+
+func newRateLimitStore(cfg *config.Config) *rateLimitStore {
+	return &rateLimitStore{
+		m:        make(map[string]*rate.Limiter),
+		create:   cfg.RateLimitCreatePerMin,
+		redirect: cfg.RateLimitRedirectPerMin,
+		preview:  cfg.RateLimitPreviewPerMin,
+	}
+}
+
+func (s *rateLimitStore) allow(route, clientIP string, perMin int) bool {
+	if perMin <= 0 {
+		return true
+	}
+	key := route + ":" + clientIP
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lim, ok := s.m[key]
+	if !ok {
+		lim = rate.NewLimiter(rate.Every(time.Minute/time.Duration(perMin)), perMin)
+		s.m[key] = lim
+	}
+	return lim.Allow()
+}
+
+// clientIP returns the client IP from X-Forwarded-For or RemoteAddr.
+func clientIP(r *http.Request) string {
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		if i := strings.Index(xff, ","); i > 0 {
+			return strings.TrimSpace(xff[:i])
+		}
+		return strings.TrimSpace(xff)
+	}
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if host != "" {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+// New creates a new handler. feedClient may be nil if FeedServiceSharePreview is not set; then GET /v/:id will return 503.
+func New(cfg *config.Config, repo *repository.Repository, feedClient *feedclient.Client) *Handler {
+	return &Handler{
+		cfg:        cfg,
+		repo:       repo,
+		feedClient: feedClient,
+		limit:      newRateLimitStore(cfg),
+	}
+}
+
+// CreateShortLinkRequest is the JSON body for POST /api/short-links.
+type CreateShortLinkRequest struct {
+	VideoID         string  `json:"video_id"`
+	CreatedByUserID *string `json:"created_by_user_id,omitempty"`
+}
+
+// CreateShortLinkResponse is the JSON response.
+type CreateShortLinkResponse struct {
+	ShortCode string `json:"short_code"`
+	ShortURL  string `json:"short_url"`
+}
+
+// ServeHTTP routes requests.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	path := strings.Trim(r.URL.Path, "/")
+	parts := strings.SplitN(path, "/", 2)
+
+	switch r.Method {
+	case http.MethodGet:
+		if path == "health" {
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte("ok"))
+			return
+		}
+		if path == "" {
+			h.homepageRedirect(w, r)
+			return
+		}
+		if parts[0] == "well-known" && len(parts) == 2 {
+			if parts[1] == "assetlinks.json" {
+				h.serveAssetLinks(w)
+				return
+			}
+			if parts[1] == "apple-app-site-association" {
+				h.serveAppleAppSiteAssociation(w)
+				return
+			}
+		}
+		if parts[0] == "s" && len(parts) == 2 && parts[1] != "" {
+			if !h.limit.allow("redirect", clientIP(r), h.cfg.RateLimitRedirectPerMin) {
+				http.Error(w, "too many requests", http.StatusTooManyRequests)
+				return
+			}
+			h.redirect(w, r, parts[1])
+			return
+		}
+		if parts[0] == "v" && len(parts) == 2 && parts[1] != "" {
+			if !h.limit.allow("preview", clientIP(r), h.cfg.RateLimitPreviewPerMin) {
+				http.Error(w, "too many requests", http.StatusTooManyRequests)
+				return
+			}
+			h.serveVideoPreview(w, r, parts[1])
+			return
+		}
+	case http.MethodPost:
+		if path == "api/short-links" {
+			if !h.limit.allow("create", clientIP(r), h.cfg.RateLimitCreatePerMin) {
+				http.Error(w, "too many requests", http.StatusTooManyRequests)
+				return
+			}
+			h.createShortLink(w, r)
+			return
+		}
+	}
+
+	http.NotFound(w, r)
+}
+
+func (h *Handler) createShortLink(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Content-Type") != "application/json" {
+		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+		return
+	}
+	var req CreateShortLinkRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON", http.StatusBadRequest)
+		return
+	}
+	videoID, err := uuid.Parse(strings.TrimSpace(req.VideoID))
+	if err != nil {
+		http.Error(w, "invalid video_id", http.StatusBadRequest)
+		return
+	}
+
+	// Validate video exists and is public via video-service share-preview API
+	if err := h.validateVideoPublic(r.Context(), videoID); err != nil {
+		slog.Debug("create short link: video not public or not found", "video_id", videoID, "error", err)
+		http.Error(w, "video not found or not public", http.StatusBadRequest)
+		return
+	}
+
+	var createdBy *uuid.UUID
+	if req.CreatedByUserID != nil {
+		id, err := uuid.Parse(strings.TrimSpace(*req.CreatedByUserID))
+		if err != nil {
+			http.Error(w, "invalid created_by_user_id", http.StatusBadRequest)
+			return
+		}
+		createdBy = &id
+	}
+
+	code, err := codegen.GenerateShortCode(h.cfg.ShortCodeLen)
+	if err != nil {
+		slog.Error("failed to generate short code", "error", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	link, err := h.repo.Create(r.Context(), videoID, code, createdBy)
+	if err != nil {
+		if isUniqueViolation(err) {
+			// Retry once with new code (collision)
+			code, _ = codegen.GenerateShortCode(h.cfg.ShortCodeLen)
+			link, err = h.repo.Create(r.Context(), videoID, code, createdBy)
+		}
+		if err != nil {
+			slog.Error("failed to create share link", "error", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+	}
+
+	base := strings.TrimSuffix(h.cfg.BaseURL, "/")
+	resp := CreateShortLinkResponse{
+		ShortCode: link.Code,
+		ShortURL:  base + "/s/" + link.Code,
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (h *Handler) redirect(w http.ResponseWriter, r *http.Request, code string) {
+	link, err := h.repo.GetByCode(r.Context(), code)
+	if err != nil {
+		slog.Error("get by code failed", "code", code, "error", err)
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if link == nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	// Record click (best-effort; don't block redirect)
+	var referrer, uaHash, region *string
+	if ref := r.Referer(); ref != "" {
+		referrer = &ref
+	}
+	ua := r.UserAgent()
+	if ua != "" {
+		// Store hash to avoid storing full UA (privacy)
+		hash := hashString(ua)
+		uaHash = &hash
+	}
+	_ = h.repo.RecordClick(r.Context(), link.ID, referrer, uaHash, region)
+
+	redirectURL := strings.TrimSuffix(h.cfg.BaseURL, "/") + "/v/" + link.VideoID.String()
+	w.Header().Set("Location", redirectURL)
+	w.WriteHeader(http.StatusFound)
+}
+
+// validateVideoPublic returns nil if the video exists and is public (video-service share-preview returns 200).
+func (h *Handler) validateVideoPublic(ctx context.Context, videoID uuid.UUID) error {
+	baseURL := strings.TrimSuffix(h.cfg.VideoServiceSharePreview, "/")
+	previewURL := baseURL + "/share-preview/" + videoID.String()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, previewURL, nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 8 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return errors.New("video not found or not public")
+	}
+	return nil
+}
+
+func (h *Handler) homepageRedirect(w http.ResponseWriter, _ *http.Request) {
+	url := strings.TrimSpace(h.cfg.HomepageRedirectURL)
+	if url == "" {
+		url = "https://neosenth.com"
+	}
+	w.Header().Set("Location", url)
+	w.WriteHeader(http.StatusFound)
+}
+
+func (h *Handler) serveVideoPreview(w http.ResponseWriter, r *http.Request, videoIDStr string) {
+	videoID, err := uuid.Parse(strings.TrimSpace(videoIDStr))
+	if err != nil {
+		http.Error(w, "invalid video id", http.StatusBadRequest)
+		return
+	}
+	if h.feedClient == nil {
+		slog.Warn("serveVideoPreview: feed client not configured")
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	preview, err := h.feedClient.GetSharePreview(ctx, videoID.String())
+	if err != nil {
+		slog.Error("share-preview request failed", "error", err, "video_id", videoID)
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if preview == nil {
+		http.NotFound(w, r)
+		return
+	}
+	appLink := strings.TrimSpace(preview.AppDeepLink)
+	if appLink == "" {
+		appLink = strings.TrimSuffix(h.cfg.BaseURL, "/") + "/v/" + videoID.String()
+	}
+	title := "ViHi"
+	if preview.CreatorName != "" {
+		title = "ViHi – " + html.EscapeString(preview.CreatorName)
+	}
+	caption := html.EscapeString(preview.Caption)
+	thumb := html.EscapeString(preview.ThumbnailURL)
+	avatar := html.EscapeString(preview.CreatorAvatarURL)
+	creatorName := html.EscapeString(preview.CreatorName)
+	// Format counts for display (e.g. "1.2K" or plain number)
+	likeStr := formatCount(preview.LikeCount)
+	commentStr := formatCount(preview.CommentCount)
+	shareStr := formatCount(preview.ShareCount)
+	statsHTML := `<p style="margin:0.5rem 0;color:#666;font-size:0.9rem;">` + likeStr + " likes · " + commentStr + " comments · " + shareStr + " shares</p>"
+	creatorBlock := ""
+	if creatorName != "" || avatar != "" {
+		avatarImg := ""
+		if avatar != "" {
+			avatarImg = `<img src="` + avatar + `" alt="" style="width:32px;height:32px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px;">`
+		}
+		creatorBlock = `<p style="margin:0.5rem 0 1rem;text-align:left;display:flex;align-items:center;">` + avatarImg + `<span style="font-weight:500;">` + creatorName + `</span></p>`
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>` + title + `</title>
+  <meta property="og:title" content="` + title + `">
+  <meta property="og:description" content="` + caption + `">
+  <meta property="og:image" content="` + thumb + `">
+  <meta property="og:url" content="` + html.EscapeString(appLink) + `">
+</head>
+<body style="font-family:system-ui,sans-serif;max-width:480px;margin:2rem auto;padding:1rem;text-align:center;">
+  <img src="` + thumb + `" alt="Video thumbnail" style="width:100%;border-radius:12px;display:block;">
+  ` + creatorBlock + `
+  <p style="margin:1rem 0;color:#333;">` + caption + `</p>
+  ` + statsHTML + `
+  <a href="` + html.EscapeString(appLink) + `" style="display:inline-block;margin-top:1rem;padding:12px 24px;background:#000;color:#fff;text-decoration:none;border-radius:8px;">Open in ViHi</a>
+</body>
+</html>`))
+}
+
+func formatCount(n int64) string {
+	if n <= 0 {
+		return "0"
+	}
+	if n >= 1_000_000 {
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	}
+	if n >= 1_000 {
+		return fmt.Sprintf("%.1fK", float64(n)/1_000)
+	}
+	return fmt.Sprintf("%d", n)
+}
+
+// Android App Links: https://developer.android.com/training/app-links/verify-android-applinks
+type assetLinksTarget struct {
+	Namespace               string   `json:"namespace"`
+	PackageName             string   `json:"package_name"`
+	SHA256CertFingerprints  []string `json:"sha256_cert_fingerprints"`
+}
+type assetLinksEntry struct {
+	Relation []string         `json:"relation"`
+	Target   assetLinksTarget `json:"target"`
+}
+
+func (h *Handler) serveAssetLinks(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	var payload []assetLinksEntry
+	if h.cfg.AndroidPackageName != "" && len(h.cfg.AndroidSHA256Fingerprints) > 0 {
+		payload = []assetLinksEntry{{
+			Relation: []string{"delegate_permission/common.handle_all_urls"},
+			Target: assetLinksTarget{
+				Namespace:                "android_app",
+				PackageName:              h.cfg.AndroidPackageName,
+				SHA256CertFingerprints:   h.cfg.AndroidSHA256Fingerprints,
+			},
+		}}
+	}
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		slog.Warn("serve assetlinks.json encode", "error", err)
+	}
+}
+
+// iOS App Links: https://developer.apple.com/documentation/xcode/supporting-associated-domains
+type appleAppSiteAssociation struct {
+	AppLinks appleAppLinks `json:"applinks"`
+}
+type appleAppLinks struct {
+	Apps    []interface{}       `json:"apps"`
+	Details []appleAppLinkDetail `json:"details"`
+}
+type appleAppLinkDetail struct {
+	AppID string   `json:"appID"`
+	Paths []string `json:"paths"`
+}
+
+func (h *Handler) serveAppleAppSiteAssociation(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	payload := appleAppSiteAssociation{
+		AppLinks: appleAppLinks{Apps: []interface{}{}},
+	}
+	if h.cfg.AppleTeamID != "" && h.cfg.AppleBundleID != "" {
+		payload.AppLinks.Details = []appleAppLinkDetail{{
+			AppID: h.cfg.AppleTeamID + "." + h.cfg.AppleBundleID,
+			Paths: []string{"/v/*"},
+		}}
+	}
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		slog.Warn("serve apple-app-site-association encode", "error", err)
+	}
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	if ok := errors.As(err, &pgErr); ok {
+		return pgErr.Code == "23505"
+	}
+	return false
+}
+
+func hashString(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
