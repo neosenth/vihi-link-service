@@ -19,8 +19,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/time/rate"
 
-	"vihi-share-link-service/internal/config"
 	"vihi-share-link-service/internal/codegen"
+	"vihi-share-link-service/internal/config"
 	"vihi-share-link-service/internal/feedclient"
 	"vihi-share-link-service/internal/repository"
 )
@@ -35,11 +35,11 @@ type Handler struct {
 
 // rateLimitStore holds per-IP per-route limiters (in-memory).
 type rateLimitStore struct {
-	mu     sync.Mutex
-	m      map[string]*rate.Limiter
-	create int
+	mu       sync.Mutex
+	m        map[string]*rate.Limiter
+	create   int
 	redirect int
-	preview int
+	preview  int
 }
 
 func newRateLimitStore(cfg *config.Config) *rateLimitStore {
@@ -368,9 +368,9 @@ func formatCount(n int64) string {
 
 // Android App Links: https://developer.android.com/training/app-links/verify-android-applinks
 type assetLinksTarget struct {
-	Namespace               string   `json:"namespace"`
-	PackageName             string   `json:"package_name"`
-	SHA256CertFingerprints  []string `json:"sha256_cert_fingerprints"`
+	Namespace              string   `json:"namespace"`
+	PackageName            string   `json:"package_name"`
+	SHA256CertFingerprints []string `json:"sha256_cert_fingerprints"`
 }
 type assetLinksEntry struct {
 	Relation []string         `json:"relation"`
@@ -384,9 +384,9 @@ func (h *Handler) serveAssetLinks(w http.ResponseWriter) {
 		payload = []assetLinksEntry{{
 			Relation: []string{"delegate_permission/common.handle_all_urls"},
 			Target: assetLinksTarget{
-				Namespace:                "android_app",
-				PackageName:              h.cfg.AndroidPackageName,
-				SHA256CertFingerprints:   h.cfg.AndroidSHA256Fingerprints,
+				Namespace:              "android_app",
+				PackageName:            h.cfg.AndroidPackageName,
+				SHA256CertFingerprints: h.cfg.AndroidSHA256Fingerprints,
 			},
 		}}
 	}
@@ -400,7 +400,7 @@ type appleAppSiteAssociation struct {
 	AppLinks appleAppLinks `json:"applinks"`
 }
 type appleAppLinks struct {
-	Apps    []interface{}       `json:"apps"`
+	Apps    []interface{}        `json:"apps"`
 	Details []appleAppLinkDetail `json:"details"`
 }
 type appleAppLinkDetail struct {

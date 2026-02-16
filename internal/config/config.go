@@ -12,17 +12,17 @@ import (
 
 // Config holds application configuration.
 type Config struct {
-	Port                      int
-	Host                      string
-	DatabaseURL               string
-	BaseURL                   string // e.g. https://vihi.neosenth.com for redirect and short_url
-	ShortCodeLen              int
-	VideoServiceSharePreview  string // Base URL for video-service (for create-short-link validation only)
-	FeedServiceSharePreview   string // Base URL for feed-service internal share-preview (GET /v/:id aggregation)
-	HomepageRedirectURL       string // Redirect target for GET / (e.g. https://neosenth.com)
-	RateLimitCreatePerMin     int    // Max POST /api/short-links per IP per minute (0 = disabled)
-	RateLimitRedirectPerMin   int    // Max GET /s/:code per IP per minute (0 = disabled)
-	RateLimitPreviewPerMin    int    // Max GET /v/:id per IP per minute (0 = disabled)
+	Port                     int
+	Host                     string
+	DatabaseURL              string
+	BaseURL                  string // e.g. https://vihi.neosenth.com for redirect and short_url
+	ShortCodeLen             int
+	VideoServiceSharePreview string // Base URL for video-service (for create-short-link validation only)
+	FeedServiceSharePreview  string // Base URL for feed-service internal share-preview (GET /v/:id aggregation)
+	HomepageRedirectURL      string // Redirect target for GET / (e.g. https://neosenth.com)
+	RateLimitCreatePerMin    int    // Max POST /api/short-links per IP per minute (0 = disabled)
+	RateLimitRedirectPerMin  int    // Max GET /s/:code per IP per minute (0 = disabled)
+	RateLimitPreviewPerMin   int    // Max GET /v/:id per IP per minute (0 = disabled)
 	// App Links verification (optional; leave empty to serve empty JSON until configured)
 	AndroidPackageName        string   // e.g. com.neosenth.vihi
 	AndroidSHA256Fingerprints []string // SHA-256 cert fingerprints for assetlinks.json
@@ -36,21 +36,21 @@ func Load() (*Config, error) {
 		log.Println("No .env file found, using environment variables")
 	}
 	cfg := &Config{
-		Port:                     getEnvInt("PORT", 8010),
-		Host:                     getEnv("HOST", "0.0.0.0"),
-		DatabaseURL:              getDatabaseURL(),
-		BaseURL:                  getEnv("BASE_URL", "https://vihi.neosenth.com"),
-		ShortCodeLen:             getEnvInt("SHORT_CODE_LEN", 10),
-		VideoServiceSharePreview: getEnv("VIDEO_SERVICE_SHARE_PREVIEW", "http://localhost:8002"),
-		FeedServiceSharePreview:  getEnv("FEED_SERVICE_SHARE_PREVIEW", "http://localhost:8080"),
+		Port:                      getEnvInt("PORT", 8010),
+		Host:                      getEnv("HOST", "0.0.0.0"),
+		DatabaseURL:               getDatabaseURL(),
+		BaseURL:                   getEnv("BASE_URL", "https://vihi.neosenth.com"),
+		ShortCodeLen:              getEnvInt("SHORT_CODE_LEN", 10),
+		VideoServiceSharePreview:  getEnv("VIDEO_SERVICE_SHARE_PREVIEW", "http://localhost:8002"),
+		FeedServiceSharePreview:   getEnv("FEED_SERVICE_SHARE_PREVIEW", "http://localhost:8080"),
 		HomepageRedirectURL:       getEnv("HOMEPAGE_REDIRECT_URL", "https://neosenth.com"),
-		RateLimitCreatePerMin:    getEnvInt("RATE_LIMIT_CREATE_PER_MIN", 10),
-		RateLimitRedirectPerMin:  getEnvInt("RATE_LIMIT_REDIRECT_PER_MIN", 60),
-		RateLimitPreviewPerMin:   getEnvInt("RATE_LIMIT_PREVIEW_PER_MIN", 30),
-		AndroidPackageName:       getEnv("ANDROID_PACKAGE_NAME", ""),
+		RateLimitCreatePerMin:     getEnvInt("RATE_LIMIT_CREATE_PER_MIN", 10),
+		RateLimitRedirectPerMin:   getEnvInt("RATE_LIMIT_REDIRECT_PER_MIN", 60),
+		RateLimitPreviewPerMin:    getEnvInt("RATE_LIMIT_PREVIEW_PER_MIN", 30),
+		AndroidPackageName:        getEnv("ANDROID_PACKAGE_NAME", ""),
 		AndroidSHA256Fingerprints: getEnvSlice("ANDROID_SHA256_FINGERPRINTS", nil), // comma-separated in env
-		AppleTeamID:              getEnv("APPLE_TEAM_ID", ""),
-		AppleBundleID:            getEnv("APPLE_BUNDLE_ID", ""),
+		AppleTeamID:               getEnv("APPLE_TEAM_ID", ""),
+		AppleBundleID:             getEnv("APPLE_BUNDLE_ID", ""),
 	}
 	if cfg.ShortCodeLen < 8 {
 		cfg.ShortCodeLen = 8

@@ -19,12 +19,12 @@ type ShareLink struct {
 
 // ShareLinkClick is a click event for analytics.
 type ShareLinkClick struct {
-	ID          uuid.UUID
-	ShareLinkID uuid.UUID
-	ClickedAt   time.Time
-	Referrer    *string
+	ID            uuid.UUID
+	ShareLinkID   uuid.UUID
+	ClickedAt     time.Time
+	Referrer      *string
 	UserAgentHash *string
-	Region      *string
+	Region        *string
 }
 
 // Repository handles share_links and share_link_clicks.
