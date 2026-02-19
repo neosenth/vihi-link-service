@@ -26,6 +26,9 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
     -o server \
     ./cmd/server
 
+# Migrate stage - get golang-migrate binary
+FROM cr.xsenth.com/library/migrate/migrate:v4.19.1 AS migrate
+
 # Runtime stage
 FROM cr.xsenth.com/library/alpine:3.23
 
@@ -42,6 +45,10 @@ WORKDIR /app
 
 # Copy binary from builder
 COPY --from=builder /build/server .
+
+# Copy migrations and migrate binary for init container usage
+COPY --from=builder /build/migrations ./migrations
+COPY --from=migrate /usr/local/bin/migrate /usr/local/bin/migrate
 
 # Change ownership
 RUN chown -R vihi:vihi /app
