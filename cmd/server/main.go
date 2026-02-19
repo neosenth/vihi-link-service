@@ -13,6 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/h2c"
 
 	"vihi-share-link-service/internal/config"
 	"vihi-share-link-service/internal/events"
@@ -68,7 +70,7 @@ func main() {
 	addr := fmt.Sprintf("%s:%d", cfg.Service.Host, cfg.Service.Port)
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           h,
+		Handler:           h2c.NewHandler(h, &http2.Server{}),
 		ReadHeaderTimeout: cfg.Service.ReadHeaderTimeout,
 		ReadTimeout:       cfg.Service.ReadTimeout,
 		WriteTimeout:      cfg.Service.WriteTimeout,
