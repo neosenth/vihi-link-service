@@ -9,10 +9,14 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,31 +27,44 @@ import (
 	"vihi-share-link-service/internal/config"
 	"vihi-share-link-service/internal/feedclient"
 	"vihi-share-link-service/internal/repository"
+	"vihi-share-link-service/internal/userclient"
 )
 
 // Handler serves HTTP endpoints for short links and redirect.
 type Handler struct {
-	cfg        *config.Config
-	repo       *repository.Repository
-	feedClient *feedclient.Client
-	limit      *rateLimitStore
+	cfg                *config.Config
+	repo               *repository.Repository
+	feedClient         *feedclient.Client
+	userClient         *userclient.Client
+	validateHTTPClient *http.Client
+	limit              *rateLimitStore
 }
 
 // rateLimitStore holds per-IP per-route limiters (in-memory).
 type rateLimitStore struct {
-	mu       sync.Mutex
-	m        map[string]*rate.Limiter
-	create   int
-	redirect int
-	preview  int
+	mu          sync.Mutex
+	m           map[string]*limitEntry
+	create      int
+	redirect    int
+	preview     int
+	cleanupTTL  time.Duration
+	lastCleanup time.Time
+	opCount     atomic.Uint64
+}
+
+type limitEntry struct {
+	limiter  *rate.Limiter
+	lastSeen time.Time
 }
 
 func newRateLimitStore(cfg *config.Config) *rateLimitStore {
 	return &rateLimitStore{
-		m:        make(map[string]*rate.Limiter),
-		create:   cfg.RateLimitCreatePerMin,
-		redirect: cfg.RateLimitRedirectPerMin,
-		preview:  cfg.RateLimitPreviewPerMin,
+		m:           make(map[string]*limitEntry),
+		create:      cfg.RateLimitCreatePerMin,
+		redirect:    cfg.RateLimitRedirectPerMin,
+		preview:     cfg.RateLimitPreviewPerMin,
+		cleanupTTL:  10 * time.Minute,
+		lastCleanup: time.Now(),
 	}
 }
 
@@ -58,36 +75,73 @@ func (s *rateLimitStore) allow(route, clientIP string, perMin int) bool {
 	key := route + ":" + clientIP
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := time.Now()
 	lim, ok := s.m[key]
 	if !ok {
-		lim = rate.NewLimiter(rate.Every(time.Minute/time.Duration(perMin)), perMin)
+		lim = &limitEntry{
+			limiter:  rate.NewLimiter(rate.Every(time.Minute/time.Duration(perMin)), perMin),
+			lastSeen: now,
+		}
 		s.m[key] = lim
 	}
-	return lim.Allow()
+	lim.lastSeen = now
+	allowed := lim.limiter.Allow()
+	if s.opCount.Add(1)%200 == 0 {
+		s.sweepExpiredLocked(now)
+	}
+	return allowed
+}
+
+func (s *rateLimitStore) sweepExpiredLocked(now time.Time) {
+	if now.Sub(s.lastCleanup) < time.Minute {
+		return
+	}
+	for k, v := range s.m {
+		if now.Sub(v.lastSeen) > s.cleanupTTL {
+			delete(s.m, k)
+		}
+	}
+	s.lastCleanup = now
+}
+
+var shortCodeRe = regexp.MustCompile(`^[A-Za-z0-9]{1,32}$`)
+
+func isValidShortCode(code string) bool {
+	return shortCodeRe.MatchString(code)
 }
 
 // clientIP returns the client IP from X-Forwarded-For or RemoteAddr.
 func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if i := strings.Index(xff, ","); i > 0 {
-			return strings.TrimSpace(xff[:i])
+	for _, h := range []string{"X-Client-IP", "X-Forwarded-For", "X-Real-IP", "X-Envoy-External-Address"} {
+		if v := strings.TrimSpace(r.Header.Get(h)); v != "" {
+			if h == "X-Forwarded-For" {
+				if i := strings.Index(v, ","); i > 0 {
+					v = strings.TrimSpace(v[:i])
+				}
+			}
+			if ip := net.ParseIP(v); ip != nil {
+				return ip.String()
+			}
 		}
-		return strings.TrimSpace(xff)
 	}
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if host != "" {
+	if host != "" && net.ParseIP(host) != nil {
 		return host
 	}
 	return r.RemoteAddr
 }
 
 // New creates a new handler. feedClient may be nil if FeedServiceSharePreview is not set; then GET /v/:id will return 503.
-func New(cfg *config.Config, repo *repository.Repository, feedClient *feedclient.Client) *Handler {
+func New(cfg *config.Config, repo *repository.Repository, feedClient *feedclient.Client, userClient *userclient.Client) *Handler {
 	return &Handler{
 		cfg:        cfg,
 		repo:       repo,
 		feedClient: feedClient,
-		limit:      newRateLimitStore(cfg),
+		userClient: userClient,
+		validateHTTPClient: &http.Client{
+			Timeout: cfg.ValidateVideoTimeout,
+		},
+		limit: newRateLimitStore(cfg),
 	}
 }
 
@@ -160,12 +214,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) createShortLink(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Content-Type") != "application/json" {
+	authUser, err := h.authenticateCreateRequest(r.Context(), r.Header.Get("Authorization"))
+	if err != nil {
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return
+	}
+
+	if !isJSONContentType(r.Header.Get("Content-Type")) {
 		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, h.cfg.MaxCreateBodyBytes)
 	var req CreateShortLinkRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
 		return
 	}
@@ -183,10 +246,20 @@ func (h *Handler) createShortLink(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var createdBy *uuid.UUID
+	if authUser != nil {
+		id, parseErr := uuid.Parse(authUser.UserID)
+		if parseErr == nil {
+			createdBy = &id
+		}
+	}
 	if req.CreatedByUserID != nil {
 		id, err := uuid.Parse(strings.TrimSpace(*req.CreatedByUserID))
 		if err != nil {
 			http.Error(w, "invalid created_by_user_id", http.StatusBadRequest)
+			return
+		}
+		if createdBy != nil && id != *createdBy {
+			http.Error(w, "created_by_user_id does not match authenticated user", http.StatusForbidden)
 			return
 		}
 		createdBy = &id
@@ -224,6 +297,10 @@ func (h *Handler) createShortLink(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) redirect(w http.ResponseWriter, r *http.Request, code string) {
+	if !isValidShortCode(strings.TrimSpace(code)) {
+		http.Error(w, "invalid code", http.StatusBadRequest)
+		return
+	}
 	link, err := h.repo.GetByCode(r.Context(), code)
 	if err != nil {
 		slog.Error("get by code failed", "code", code, "error", err)
@@ -237,7 +314,7 @@ func (h *Handler) redirect(w http.ResponseWriter, r *http.Request, code string) 
 
 	// Record click (best-effort; don't block redirect)
 	var referrer, uaHash, region *string
-	if ref := r.Referer(); ref != "" {
+	if ref := sanitizeReferrer(r.Referer()); ref != "" {
 		referrer = &ref
 	}
 	ua := r.UserAgent()
@@ -246,7 +323,13 @@ func (h *Handler) redirect(w http.ResponseWriter, r *http.Request, code string) 
 		hash := hashString(ua)
 		uaHash = &hash
 	}
-	_ = h.repo.RecordClick(r.Context(), link.ID, referrer, uaHash, region)
+	go func(linkID uuid.UUID, referrer, uaHash, region *string) {
+		clickCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := h.repo.RecordClick(clickCtx, linkID, referrer, uaHash, region); err != nil {
+			slog.Warn("record click failed", "error", err)
+		}
+	}(link.ID, referrer, uaHash, region)
 
 	redirectURL := strings.TrimSuffix(h.cfg.BaseURL, "/") + "/v/" + link.VideoID.String()
 	w.Header().Set("Location", redirectURL)
@@ -261,8 +344,7 @@ func (h *Handler) validateVideoPublic(ctx context.Context, videoID uuid.UUID) er
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 8 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := h.validateHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -276,6 +358,9 @@ func (h *Handler) validateVideoPublic(ctx context.Context, videoID uuid.UUID) er
 func (h *Handler) homepageRedirect(w http.ResponseWriter, _ *http.Request) {
 	url := strings.TrimSpace(h.cfg.HomepageRedirectURL)
 	if url == "" {
+		url = "https://neosenth.com"
+	}
+	if !isSafeHTTPURL(url) {
 		url = "https://neosenth.com"
 	}
 	w.Header().Set("Location", url)
@@ -293,7 +378,7 @@ func (h *Handler) serveVideoPreview(w http.ResponseWriter, r *http.Request, vide
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), h.cfg.FeedPreviewTimeout)
 	defer cancel()
 	preview, err := h.feedClient.GetSharePreview(ctx, videoID.String())
 	if err != nil {
@@ -306,7 +391,7 @@ func (h *Handler) serveVideoPreview(w http.ResponseWriter, r *http.Request, vide
 		return
 	}
 	appLink := strings.TrimSpace(preview.AppDeepLink)
-	if appLink == "" {
+	if appLink == "" || !isSafeHTTPURL(appLink) {
 		appLink = strings.TrimSuffix(h.cfg.BaseURL, "/") + "/v/" + videoID.String()
 	}
 	title := "ViHi"
@@ -331,6 +416,7 @@ func (h *Handler) serveVideoPreview(w http.ResponseWriter, r *http.Request, vide
 		creatorBlock = `<p style="margin:0.5rem 0 1rem;text-align:left;display:flex;align-items:center;">` + avatarImg + `<span style="font-weight:500;">` + creatorName + `</span></p>`
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	setHTMLSecurityHeaders(w)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`<!DOCTYPE html>
 <html lang="en">
@@ -435,4 +521,74 @@ func isUniqueViolation(err error) bool {
 func hashString(s string) string {
 	h := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(h[:])
+}
+
+func setHTMLSecurityHeaders(w http.ResponseWriter) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+}
+
+func isJSONContentType(contentType string) bool {
+	mt, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	return mt == "application/json"
+}
+
+func isSafeHTTPURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u == nil {
+		return false
+	}
+	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+func sanitizeReferrer(raw string) string {
+	ref := strings.TrimSpace(raw)
+	if ref == "" || len(ref) > 2048 {
+		return ""
+	}
+	if !isSafeHTTPURL(ref) {
+		return ""
+	}
+	return ref
+}
+
+func (h *Handler) authenticateCreateRequest(ctx context.Context, authHeader string) (*userclient.ValidateTokenResult, error) {
+	if !h.cfg.RequireCreateAuth {
+		return nil, nil
+	}
+	if h.userClient == nil {
+		return nil, errors.New("user client not configured")
+	}
+	token, err := parseBearerToken(authHeader)
+	if err != nil {
+		return nil, err
+	}
+	validateCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	res, err := h.userClient.ValidateToken(validateCtx, token)
+	if err != nil {
+		return nil, err
+	}
+	if res == nil || res.UserID == "" {
+		return nil, errors.New("invalid token")
+	}
+	return res, nil
+}
+
+func parseBearerToken(value string) (string, error) {
+	const prefix = "bearer "
+	v := strings.TrimSpace(value)
+	if len(v) <= len(prefix) || !strings.EqualFold(v[:len(prefix)], prefix) {
+		return "", errors.New("missing bearer token")
+	}
+	token := strings.TrimSpace(v[len(prefix):])
+	if token == "" {
+		return "", errors.New("missing bearer token")
+	}
+	return token, nil
 }

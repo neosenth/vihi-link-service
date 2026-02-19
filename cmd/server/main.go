@@ -17,6 +17,7 @@ import (
 	"vihi-share-link-service/internal/feedclient"
 	"vihi-share-link-service/internal/handler"
 	"vihi-share-link-service/internal/repository"
+	"vihi-share-link-service/internal/userclient"
 )
 
 func main() {
@@ -28,7 +29,15 @@ func main() {
 	}
 
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	poolCfg, err := pgxpool.ParseConfig(cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("database config: %v", err)
+	}
+	poolCfg.MaxConns = cfg.DBMaxConns
+	poolCfg.MinConns = cfg.DBMinConns
+	poolCfg.MaxConnLifetime = cfg.DBMaxConnLifetime
+	poolCfg.MaxConnIdleTime = cfg.DBMaxConnIdleTime
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		log.Fatalf("database: %v", err)
 	}
@@ -41,14 +50,22 @@ func main() {
 	repo := repository.New(pool)
 	var feedClient *feedclient.Client
 	if cfg.FeedServiceSharePreview != "" {
-		feedClient = feedclient.New(cfg.FeedServiceSharePreview, 12*time.Second)
+		feedClient = feedclient.New(cfg.FeedServiceSharePreview, cfg.FeedPreviewTimeout)
 	}
-	h := handler.New(cfg, repo, feedClient)
+	var userClient *userclient.Client
+	if cfg.RequireCreateAuth && cfg.UserServiceBaseURL != "" {
+		userClient = userclient.New(cfg.UserServiceBaseURL, 5*time.Second)
+	}
+	h := handler.New(cfg, repo, feedClient, userClient)
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           h,
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: cfg.ServerReadHeaderTimeout,
+		ReadTimeout:       cfg.ServerReadTimeout,
+		WriteTimeout:      cfg.ServerWriteTimeout,
+		IdleTimeout:       cfg.ServerIdleTimeout,
+		MaxHeaderBytes:    cfg.ServerMaxHeaderBytes,
 	}
 
 	slog.Info("Starting vihi-share-link-service", "addr", addr, "base_url", cfg.BaseURL)
