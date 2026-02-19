@@ -12,10 +12,14 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"vihi-share-link-service/internal/config"
+	"vihi-share-link-service/internal/events"
 	"vihi-share-link-service/internal/feedclient"
 	"vihi-share-link-service/internal/handler"
+	"vihi-share-link-service/internal/metrics"
+	"vihi-share-link-service/internal/previewcache"
 	"vihi-share-link-service/internal/repository"
 	"vihi-share-link-service/internal/userclient"
 )
@@ -29,15 +33,7 @@ func main() {
 	}
 
 	ctx := context.Background()
-	poolCfg, err := pgxpool.ParseConfig(cfg.DatabaseURL)
-	if err != nil {
-		log.Fatalf("database config: %v", err)
-	}
-	poolCfg.MaxConns = cfg.DBMaxConns
-	poolCfg.MinConns = cfg.DBMinConns
-	poolCfg.MaxConnLifetime = cfg.DBMaxConnLifetime
-	poolCfg.MaxConnIdleTime = cfg.DBMaxConnIdleTime
-	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	pool, err := connectDB(ctx, cfg)
 	if err != nil {
 		log.Fatalf("database: %v", err)
 	}
@@ -49,26 +45,38 @@ func main() {
 
 	repo := repository.New(pool)
 	var feedClient *feedclient.Client
-	if cfg.FeedServiceSharePreview != "" {
-		feedClient = feedclient.New(cfg.FeedServiceSharePreview, cfg.FeedPreviewTimeout)
+	if cfg.Dependencies.FeedServiceURL != "" {
+		feedClient = feedclient.New(cfg.Dependencies.FeedServiceURL, cfg.Dependencies.FeedServiceTimeout)
+		feedClient.SetCircuitBreaker(cfg.Dependencies.FeedCircuitFailureThreshold, cfg.Dependencies.FeedCircuitCooldown)
 	}
+	redisClient := connectRedis(ctx, cfg)
+	var cache *previewcache.Cache
+	if redisClient != nil {
+		cache = previewcache.New(redisClient, cfg.Redis.KeyPrefix, cfg.Share.PreviewCacheTTL, cfg.Share.PreviewCacheStaleTTL)
+	}
+	publisher := events.NewPublisher(cfg.Kafka.Brokers, cfg.Kafka.TopicEvents)
+	defer publisher.Close()
+	invalidations := events.NewInvalidationConsumer(cfg.Kafka.Brokers, cfg.Kafka.TopicEvents, cfg.Kafka.ConsumerGroup, cache)
+	invalidations.Start()
+	defer invalidations.Stop()
+	metricsCollector := metrics.New()
 	var userClient *userclient.Client
-	if cfg.RequireCreateAuth && cfg.UserServiceBaseURL != "" {
-		userClient = userclient.New(cfg.UserServiceBaseURL, 5*time.Second)
+	if cfg.Dependencies.ShareCreateAuthEnabled && cfg.Dependencies.UserServiceURL != "" {
+		userClient = userclient.New(cfg.Dependencies.UserServiceURL, cfg.Dependencies.UserServiceTimeout)
 	}
-	h := handler.New(cfg, repo, feedClient, userClient)
-	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
+	h := handler.New(cfg, repo, feedClient, userClient, cache, publisher, metricsCollector)
+	addr := fmt.Sprintf("%s:%d", cfg.Service.Host, cfg.Service.Port)
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           h,
-		ReadHeaderTimeout: cfg.ServerReadHeaderTimeout,
-		ReadTimeout:       cfg.ServerReadTimeout,
-		WriteTimeout:      cfg.ServerWriteTimeout,
-		IdleTimeout:       cfg.ServerIdleTimeout,
-		MaxHeaderBytes:    cfg.ServerMaxHeaderBytes,
+		ReadHeaderTimeout: cfg.Service.ReadHeaderTimeout,
+		ReadTimeout:       cfg.Service.ReadTimeout,
+		WriteTimeout:      cfg.Service.WriteTimeout,
+		IdleTimeout:       cfg.Service.IdleTimeout,
+		MaxHeaderBytes:    cfg.Service.MaxHeaderBytes,
 	}
 
-	slog.Info("Starting vihi-share-link-service", "addr", addr, "base_url", cfg.BaseURL)
+	slog.Info("Starting vihi-share-link-service", "addr", addr, "base_url", cfg.Share.BaseURL)
 
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -86,5 +94,53 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("shutdown error", "error", err)
 	}
+	if redisClient != nil {
+		_ = redisClient.Close()
+	}
 	slog.Info("Bye")
+}
+
+func connectDB(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, error) {
+	poolCfg, err := pgxpool.ParseConfig(cfg.Database.DSN())
+	if err != nil {
+		return nil, fmt.Errorf("parse db config: %w", err)
+	}
+	poolCfg.MaxConns = int32(cfg.Database.MaxOpenConns)
+	poolCfg.MinConns = int32(cfg.Database.MaxIdleConns)
+	poolCfg.MaxConnLifetime = cfg.Database.ConnMaxLifetime
+	poolCfg.MaxConnIdleTime = cfg.Database.ConnMaxIdleTime
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("database ping: %w", err)
+	}
+	return pool, nil
+}
+
+func connectRedis(ctx context.Context, cfg *config.Config) redis.UniversalClient {
+	if len(cfg.Redis.SentinelAddrs) == 0 && cfg.Redis.Addr == "" {
+		return nil
+	}
+	opts := &redis.UniversalOptions{
+		Addrs:            []string{cfg.Redis.Addr},
+		MasterName:       cfg.Redis.MasterName,
+		Password:         cfg.Redis.Password,
+		SentinelPassword: cfg.Redis.SentinelPassword,
+		DB:               cfg.Redis.DB,
+		PoolSize:         cfg.Redis.PoolSize,
+		MinIdleConns:     cfg.Redis.MinIdleConns,
+	}
+	if cfg.Redis.Mode == "sentinel" {
+		opts.Addrs = cfg.Redis.SentinelAddrs
+	}
+	client := redis.NewUniversalClient(opts)
+	if err := client.Ping(ctx).Err(); err != nil {
+		slog.Warn("redis unavailable; preview cache disabled", "error", err)
+		_ = client.Close()
+		return nil
+	}
+	return client
 }

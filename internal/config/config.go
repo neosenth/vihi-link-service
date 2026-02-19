@@ -12,38 +12,91 @@ import (
 	"github.com/joho/godotenv"
 )
 
-// Config holds application configuration.
+// Config holds all service configuration.
 type Config struct {
-	Port                     int
-	Host                     string
-	DatabaseURL              string
-	BaseURL                  string // e.g. https://vihi.neosenth.com for redirect and short_url
-	ShortCodeLen             int
-	VideoServiceSharePreview string // Base URL for video-service (for create-short-link validation only)
-	FeedServiceSharePreview  string // Base URL for feed-service internal share-preview (GET /v/:id aggregation)
-	UserServiceBaseURL       string // Base URL for user-service internal token validation
-	RequireCreateAuth        bool   // Require valid Bearer token on POST /api/short-links
-	HomepageRedirectURL      string // Redirect target for GET / (e.g. https://neosenth.com)
-	RateLimitCreatePerMin    int    // Max POST /api/short-links per IP per minute (0 = disabled)
-	RateLimitRedirectPerMin  int    // Max GET /s/:code per IP per minute (0 = disabled)
-	RateLimitPreviewPerMin   int    // Max GET /v/:id per IP per minute (0 = disabled)
-	MaxCreateBodyBytes       int64  // Max request size for POST /api/short-links
-	ValidateVideoTimeout     time.Duration
-	FeedPreviewTimeout       time.Duration
-	ServerReadTimeout        time.Duration
-	ServerWriteTimeout       time.Duration
-	ServerIdleTimeout        time.Duration
-	ServerReadHeaderTimeout  time.Duration
-	ServerMaxHeaderBytes     int
-	DBMaxConns               int32
-	DBMinConns               int32
-	DBMaxConnLifetime        time.Duration
-	DBMaxConnIdleTime        time.Duration
-	// App Links verification (optional; leave empty to serve empty JSON until configured)
-	AndroidPackageName        string   // e.g. com.neosenth.vihi
-	AndroidSHA256Fingerprints []string // SHA-256 cert fingerprints for assetlinks.json
-	AppleTeamID               string   // iOS team ID for apple-app-site-association
-	AppleBundleID             string   // iOS bundle ID (e.g. com.neosenth.vihi)
+	Service      ServiceConfig
+	Database     DatabaseConfig
+	Redis        RedisConfig
+	Kafka        KafkaConfig
+	Dependencies DependenciesConfig
+	Share        ShareConfig
+	AppLinks     AppLinksConfig
+}
+
+type ServiceConfig struct {
+	Name              string
+	Host              string
+	Port              int
+	Environment       string
+	LogLevel          string
+	EnableReflection  bool
+	ReadTimeout       time.Duration
+	WriteTimeout      time.Duration
+	IdleTimeout       time.Duration
+	ReadHeaderTimeout time.Duration
+	MaxHeaderBytes    int
+}
+
+type DatabaseConfig struct {
+	Host            string
+	Port            int
+	User            string
+	Password        string
+	Name            string
+	SSLMode         string
+	MaxOpenConns    int
+	MaxIdleConns    int
+	ConnMaxLifetime time.Duration
+	ConnMaxIdleTime time.Duration
+}
+
+type RedisConfig struct {
+	Mode             string
+	Addr             string
+	MasterName       string
+	SentinelAddrs    []string
+	Password         string
+	SentinelPassword string
+	DB               int
+	PoolSize         int
+	MinIdleConns     int
+	KeyPrefix        string
+}
+
+type KafkaConfig struct {
+	Brokers       []string
+	ConsumerGroup string
+	TopicEvents   string
+}
+
+type DependenciesConfig struct {
+	FeedServiceURL              string
+	FeedServiceTimeout          time.Duration
+	FeedCircuitFailureThreshold int
+	FeedCircuitCooldown         time.Duration
+	UserServiceURL              string
+	UserServiceTimeout          time.Duration
+	ShareCreateAuthEnabled      bool
+}
+
+type ShareConfig struct {
+	BaseURL                 string
+	HomepageRedirectURL     string
+	ShortCodeLen            int
+	RateLimitCreatePerMin   int
+	RateLimitRedirectPerMin int
+	RateLimitPreviewPerMin  int
+	MaxCreateBodyBytes      int64
+	ValidateVideoTimeout    time.Duration
+	PreviewCacheTTL         time.Duration
+	PreviewCacheStaleTTL    time.Duration
+}
+
+type AppLinksConfig struct {
+	AndroidPackageName        string
+	AndroidSHA256Fingerprints []string
+	AppleTeamID               string
+	AppleBundleID             string
 }
 
 // Load loads configuration from environment.
@@ -52,41 +105,82 @@ func Load() (*Config, error) {
 		log.Println("No .env file found, using environment variables")
 	}
 	cfg := &Config{
-		Port:                      getEnvInt("PORT", 8010),
-		Host:                      getEnv("HOST", "0.0.0.0"),
-		DatabaseURL:               getDatabaseURL(),
-		BaseURL:                   getEnv("BASE_URL", "https://vihi.neosenth.com"),
-		ShortCodeLen:              getEnvInt("SHORT_CODE_LEN", 10),
-		VideoServiceSharePreview:  getEnv("VIDEO_SERVICE_SHARE_PREVIEW", "http://localhost:8002"),
-		FeedServiceSharePreview:   getEnv("FEED_SERVICE_SHARE_PREVIEW", "http://localhost:8080"),
-		UserServiceBaseURL:        getEnv("USER_SERVICE_BASE_URL", "http://user-service:8001"),
-		RequireCreateAuth:         getEnvBool("REQUIRE_CREATE_AUTH", true),
-		HomepageRedirectURL:       getEnv("HOMEPAGE_REDIRECT_URL", "https://neosenth.com"),
-		RateLimitCreatePerMin:     getEnvInt("RATE_LIMIT_CREATE_PER_MIN", 10),
-		RateLimitRedirectPerMin:   getEnvInt("RATE_LIMIT_REDIRECT_PER_MIN", 60),
-		RateLimitPreviewPerMin:    getEnvInt("RATE_LIMIT_PREVIEW_PER_MIN", 30),
-		MaxCreateBodyBytes:        getEnvInt64("MAX_CREATE_BODY_BYTES", 1048576),
-		ValidateVideoTimeout:      getEnvDuration("VALIDATE_VIDEO_TIMEOUT", 8*time.Second),
-		FeedPreviewTimeout:        getEnvDuration("FEED_PREVIEW_TIMEOUT", 12*time.Second),
-		ServerReadTimeout:         getEnvDuration("SERVER_READ_TIMEOUT", 10*time.Second),
-		ServerWriteTimeout:        getEnvDuration("SERVER_WRITE_TIMEOUT", 15*time.Second),
-		ServerIdleTimeout:         getEnvDuration("SERVER_IDLE_TIMEOUT", 60*time.Second),
-		ServerReadHeaderTimeout:   getEnvDuration("SERVER_READ_HEADER_TIMEOUT", 10*time.Second),
-		ServerMaxHeaderBytes:      getEnvInt("SERVER_MAX_HEADER_BYTES", 1<<20),
-		DBMaxConns:                int32(getEnvInt("DB_MAX_CONNS", 20)),
-		DBMinConns:                int32(getEnvInt("DB_MIN_CONNS", 2)),
-		DBMaxConnLifetime:         getEnvDuration("DB_MAX_CONN_LIFETIME", 30*time.Minute),
-		DBMaxConnIdleTime:         getEnvDuration("DB_MAX_CONN_IDLE_TIME", 10*time.Minute),
-		AndroidPackageName:        getEnv("ANDROID_PACKAGE_NAME", ""),
-		AndroidSHA256Fingerprints: getEnvSlice("ANDROID_SHA256_FINGERPRINTS", nil), // comma-separated in env
-		AppleTeamID:               getEnv("APPLE_TEAM_ID", ""),
-		AppleBundleID:             getEnv("APPLE_BUNDLE_ID", ""),
+		Service: ServiceConfig{
+			Name:              getEnv("SERVICE_NAME", "vihi-share-link-service"),
+			Host:              getEnv("SERVICE_HOST", "0.0.0.0"),
+			Port:              getEnvInt("SERVICE_PORT", 8010),
+			Environment:       getEnv("ENVIRONMENT", "development"),
+			LogLevel:          getEnv("LOG_LEVEL", "info"),
+			EnableReflection:  getEnvBool("ENABLE_REFLECTION", false),
+			ReadTimeout:       getEnvDuration("SERVICE_READ_TIMEOUT", 10*time.Second),
+			WriteTimeout:      getEnvDuration("SERVICE_WRITE_TIMEOUT", 15*time.Second),
+			IdleTimeout:       getEnvDuration("SERVICE_IDLE_TIMEOUT", 60*time.Second),
+			ReadHeaderTimeout: getEnvDuration("SERVICE_READ_HEADER_TIMEOUT", 10*time.Second),
+			MaxHeaderBytes:    getEnvInt("SERVICE_MAX_HEADER_BYTES", 1<<20),
+		},
+		Database: DatabaseConfig{
+			Host:            getEnv("DB_HOST", "localhost"),
+			Port:            getEnvInt("DB_PORT", 5432),
+			User:            getEnv("DB_USER", ""),
+			Password:        getEnv("DB_PASSWORD", ""),
+			Name:            getEnv("DB_NAME", "vihi_share_link_db"),
+			SSLMode:         getEnv("DB_SSLMODE", "require"),
+			MaxOpenConns:    getEnvInt("DB_MAX_OPEN_CONNS", 20),
+			MaxIdleConns:    getEnvInt("DB_MAX_IDLE_CONNS", 2),
+			ConnMaxLifetime: getEnvDuration("DB_CONN_MAX_LIFETIME", 30*time.Minute),
+			ConnMaxIdleTime: getEnvDuration("DB_CONN_MAX_IDLE_TIME", 10*time.Minute),
+		},
+		Redis: RedisConfig{
+			Mode:             getEnv("REDIS_MODE", "standalone"),
+			Addr:             getEnv("REDIS_ADDR", ""),
+			MasterName:       getEnv("REDIS_MASTER_NAME", "mymaster"),
+			SentinelAddrs:    getEnvSlice("REDIS_SENTINEL_ADDRS", []string{}),
+			Password:         getEnv("REDIS_PASSWORD", ""),
+			SentinelPassword: getEnv("REDIS_SENTINEL_PASSWORD", ""),
+			DB:               getEnvInt("REDIS_DB", 0),
+			PoolSize:         getEnvInt("REDIS_POOL_SIZE", 10),
+			MinIdleConns:     getEnvInt("REDIS_MIN_IDLE_CONNS", 2),
+			KeyPrefix:        getEnv("REDIS_KEY_PREFIX", "share-link"),
+		},
+		Kafka: KafkaConfig{
+			Brokers:       getEnvSlice("KAFKA_BROKERS", []string{}),
+			ConsumerGroup: getEnv("KAFKA_CONSUMER_GROUP", "share-link-service"),
+			TopicEvents:   getEnv("KAFKA_TOPIC_EVENTS", "vihi.share.events.v1"),
+		},
+		Dependencies: DependenciesConfig{
+			FeedServiceURL:              getEnv("FEED_SERVICE_URL", "http://localhost:8080"),
+			FeedServiceTimeout:          getEnvDuration("FEED_SERVICE_TIMEOUT", 12*time.Second),
+			FeedCircuitFailureThreshold: getEnvInt("FEED_SERVICE_CB_FAILURE_THRESHOLD", 5),
+			FeedCircuitCooldown:         getEnvDuration("FEED_SERVICE_CB_COOLDOWN", 20*time.Second),
+			UserServiceURL:              getEnv("USER_SERVICE_URL", "http://localhost:8001"),
+			UserServiceTimeout:          getEnvDuration("USER_SERVICE_TIMEOUT", 5*time.Second),
+			ShareCreateAuthEnabled:      getEnvBool("SHARE_CREATE_AUTH_ENABLED", true),
+		},
+		Share: ShareConfig{
+			BaseURL:                 getEnv("SHARE_BASE_URL", "https://vihi.neosenth.com"),
+			HomepageRedirectURL:     getEnv("SHARE_HOMEPAGE_REDIRECT_URL", "https://neosenth.com"),
+			ShortCodeLen:            getEnvInt("SHARE_SHORT_CODE_LEN", 10),
+			RateLimitCreatePerMin:   getEnvInt("SHARE_RATE_LIMIT_CREATE_PER_MIN", 10),
+			RateLimitRedirectPerMin: getEnvInt("SHARE_RATE_LIMIT_REDIRECT_PER_MIN", 60),
+			RateLimitPreviewPerMin:  getEnvInt("SHARE_RATE_LIMIT_PREVIEW_PER_MIN", 30),
+			MaxCreateBodyBytes:      getEnvInt64("SHARE_MAX_CREATE_BODY_BYTES", 1048576),
+			ValidateVideoTimeout:    getEnvDuration("SHARE_VALIDATE_VIDEO_TIMEOUT", 8*time.Second),
+			PreviewCacheTTL:         getEnvDuration("SHARE_PREVIEW_CACHE_TTL", 5*time.Minute),
+			PreviewCacheStaleTTL:    getEnvDuration("SHARE_PREVIEW_CACHE_STALE_TTL", 30*time.Minute),
+		},
+		AppLinks: AppLinksConfig{
+			AndroidPackageName:        getEnv("ANDROID_PACKAGE_NAME", ""),
+			AndroidSHA256Fingerprints: getEnvSlice("ANDROID_SHA256_FINGERPRINTS", []string{}),
+			AppleTeamID:               getEnv("APPLE_TEAM_ID", ""),
+			AppleBundleID:             getEnv("APPLE_BUNDLE_ID", ""),
+		},
 	}
-	if cfg.ShortCodeLen < 8 {
-		cfg.ShortCodeLen = 8
+
+	if cfg.Share.ShortCodeLen < 8 {
+		cfg.Share.ShortCodeLen = 8
 	}
-	if cfg.ShortCodeLen > 24 {
-		cfg.ShortCodeLen = 24
+	if cfg.Share.ShortCodeLen > 24 {
+		cfg.Share.ShortCodeLen = 24
 	}
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -95,36 +189,47 @@ func Load() (*Config, error) {
 }
 
 func (c *Config) validate() error {
-	if c.DatabaseURL == "" {
-		return fmt.Errorf("DATABASE_URL is required")
+	if c.Service.Port < 1 || c.Service.Port > 65535 {
+		return fmt.Errorf("SERVICE_PORT must be 1-65535")
 	}
-	if c.Port < 1 || c.Port > 65535 {
-		return fmt.Errorf("PORT must be 1-65535")
+	if c.Database.User == "" || c.Database.Password == "" {
+		return fmt.Errorf("DB_USER and DB_PASSWORD are required")
 	}
-	if err := mustBeValidURL("BASE_URL", c.BaseURL, false); err != nil {
+	if err := mustBeValidURL("SHARE_BASE_URL", c.Share.BaseURL, false); err != nil {
 		return err
 	}
-	if c.HomepageRedirectURL != "" {
-		if err := mustBeValidURL("HOMEPAGE_REDIRECT_URL", c.HomepageRedirectURL, false); err != nil {
+	if c.Share.HomepageRedirectURL != "" {
+		if err := mustBeValidURL("SHARE_HOMEPAGE_REDIRECT_URL", c.Share.HomepageRedirectURL, false); err != nil {
 			return err
 		}
 	}
-	if err := mustBeValidURL("VIDEO_SERVICE_SHARE_PREVIEW", c.VideoServiceSharePreview, false); err != nil {
+	if err := mustBeValidURL("FEED_SERVICE_URL", c.Dependencies.FeedServiceURL, false); err != nil {
 		return err
 	}
-	if err := mustBeValidURL("FEED_SERVICE_SHARE_PREVIEW", c.FeedServiceSharePreview, false); err != nil {
-		return err
-	}
-	if c.RequireCreateAuth {
-		if err := mustBeValidURL("USER_SERVICE_BASE_URL", c.UserServiceBaseURL, false); err != nil {
+	if c.Dependencies.ShareCreateAuthEnabled {
+		if err := mustBeValidURL("USER_SERVICE_URL", c.Dependencies.UserServiceURL, false); err != nil {
 			return err
 		}
 	}
-	if c.MaxCreateBodyBytes < 1024 {
-		return fmt.Errorf("MAX_CREATE_BODY_BYTES must be >= 1024")
+	if c.Share.MaxCreateBodyBytes < 1024 {
+		return fmt.Errorf("SHARE_MAX_CREATE_BODY_BYTES must be >= 1024")
 	}
-	if c.ServerMaxHeaderBytes < 1024 {
-		return fmt.Errorf("SERVER_MAX_HEADER_BYTES must be >= 1024")
+	if c.Service.MaxHeaderBytes < 1024 {
+		return fmt.Errorf("SERVICE_MAX_HEADER_BYTES must be >= 1024")
+	}
+	if c.Share.PreviewCacheTTL <= 0 || c.Share.PreviewCacheStaleTTL < c.Share.PreviewCacheTTL {
+		return fmt.Errorf("preview cache TTLs are invalid")
+	}
+	if c.Dependencies.FeedCircuitFailureThreshold < 1 {
+		return fmt.Errorf("FEED_SERVICE_CB_FAILURE_THRESHOLD must be >= 1")
+	}
+	if c.Redis.Mode == "sentinel" {
+		if len(c.Redis.SentinelAddrs) == 0 {
+			return fmt.Errorf("REDIS_SENTINEL_ADDRS is required for sentinel mode")
+		}
+		if c.Redis.MasterName == "" {
+			return fmt.Errorf("REDIS_MASTER_NAME is required for sentinel mode")
+		}
 	}
 	return nil
 }
@@ -193,21 +298,11 @@ func getEnvSlice(key string, defaultVal []string) []string {
 	return out
 }
 
-func getDatabaseURL() string {
-	if u := os.Getenv("DATABASE_URL"); u != "" {
-		return u
-	}
-	host := getEnv("DB_HOST", "localhost")
-	port := getEnv("DB_PORT", "5432")
-	user := getEnv("DB_USER", "")
-	password := getEnv("DB_PASSWORD", "")
-	dbname := getEnv("DB_NAME", "vihi_share_link_db")
-	sslmode := getEnv("DB_SSLMODE", "require")
-	if user == "" || password == "" {
-		return ""
-	}
-	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s",
-		user, password, host, port, dbname, sslmode)
+func (d DatabaseConfig) DSN() string {
+	return fmt.Sprintf(
+		"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s",
+		d.Host, d.Port, d.User, d.Password, d.Name, d.SSLMode,
+	)
 }
 
 func mustBeValidURL(name, raw string, requireHTTPS bool) error {

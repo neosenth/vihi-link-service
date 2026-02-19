@@ -25,19 +25,24 @@ import (
 
 	"vihi-share-link-service/internal/codegen"
 	"vihi-share-link-service/internal/config"
+	"vihi-share-link-service/internal/events"
 	"vihi-share-link-service/internal/feedclient"
+	"vihi-share-link-service/internal/metrics"
+	"vihi-share-link-service/internal/previewcache"
 	"vihi-share-link-service/internal/repository"
 	"vihi-share-link-service/internal/userclient"
 )
 
 // Handler serves HTTP endpoints for short links and redirect.
 type Handler struct {
-	cfg                *config.Config
-	repo               *repository.Repository
-	feedClient         *feedclient.Client
-	userClient         *userclient.Client
-	validateHTTPClient *http.Client
-	limit              *rateLimitStore
+	cfg        *config.Config
+	repo       *repository.Repository
+	feedClient *feedclient.Client
+	userClient *userclient.Client
+	cache      *previewcache.Cache
+	publisher  *events.Publisher
+	metrics    *metrics.Metrics
+	limit      *rateLimitStore
 }
 
 // rateLimitStore holds per-IP per-route limiters (in-memory).
@@ -60,9 +65,9 @@ type limitEntry struct {
 func newRateLimitStore(cfg *config.Config) *rateLimitStore {
 	return &rateLimitStore{
 		m:           make(map[string]*limitEntry),
-		create:      cfg.RateLimitCreatePerMin,
-		redirect:    cfg.RateLimitRedirectPerMin,
-		preview:     cfg.RateLimitPreviewPerMin,
+		create:      cfg.Share.RateLimitCreatePerMin,
+		redirect:    cfg.Share.RateLimitRedirectPerMin,
+		preview:     cfg.Share.RateLimitPreviewPerMin,
 		cleanupTTL:  10 * time.Minute,
 		lastCleanup: time.Now(),
 	}
@@ -131,17 +136,17 @@ func clientIP(r *http.Request) string {
 	return r.RemoteAddr
 }
 
-// New creates a new handler. feedClient may be nil if FeedServiceSharePreview is not set; then GET /v/:id will return 503.
-func New(cfg *config.Config, repo *repository.Repository, feedClient *feedclient.Client, userClient *userclient.Client) *Handler {
+// New creates a new handler. feedClient may be nil when FEED_SERVICE_URL is unset; then GET /v/:id returns 503.
+func New(cfg *config.Config, repo *repository.Repository, feedClient *feedclient.Client, userClient *userclient.Client, cache *previewcache.Cache, publisher *events.Publisher, m *metrics.Metrics) *Handler {
 	return &Handler{
 		cfg:        cfg,
 		repo:       repo,
 		feedClient: feedClient,
 		userClient: userClient,
-		validateHTTPClient: &http.Client{
-			Timeout: cfg.ValidateVideoTimeout,
-		},
-		limit: newRateLimitStore(cfg),
+		cache:      cache,
+		publisher:  publisher,
+		metrics:    m,
+		limit:      newRateLimitStore(cfg),
 	}
 }
 
@@ -159,11 +164,18 @@ type CreateShortLinkResponse struct {
 
 // ServeHTTP routes requests.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.metrics != nil {
+		h.metrics.IncRequests()
+	}
 	path := strings.Trim(r.URL.Path, "/")
 	parts := strings.SplitN(path, "/", 2)
 
 	switch r.Method {
 	case http.MethodGet:
+		if path == "metrics" && h.metrics != nil {
+			h.metrics.ServeHTTP(w, r)
+			return
+		}
 		if path == "health" {
 			w.WriteHeader(http.StatusOK)
 			w.Write([]byte("ok"))
@@ -184,7 +196,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if parts[0] == "s" && len(parts) == 2 && parts[1] != "" {
-			if !h.limit.allow("redirect", clientIP(r), h.cfg.RateLimitRedirectPerMin) {
+			if !h.limit.allow("redirect", clientIP(r), h.cfg.Share.RateLimitRedirectPerMin) {
 				http.Error(w, "too many requests", http.StatusTooManyRequests)
 				return
 			}
@@ -192,7 +204,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if parts[0] == "v" && len(parts) == 2 && parts[1] != "" {
-			if !h.limit.allow("preview", clientIP(r), h.cfg.RateLimitPreviewPerMin) {
+			if !h.limit.allow("preview", clientIP(r), h.cfg.Share.RateLimitPreviewPerMin) {
 				http.Error(w, "too many requests", http.StatusTooManyRequests)
 				return
 			}
@@ -201,7 +213,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case http.MethodPost:
 		if path == "api/short-links" {
-			if !h.limit.allow("create", clientIP(r), h.cfg.RateLimitCreatePerMin) {
+			if !h.limit.allow("create", clientIP(r), h.cfg.Share.RateLimitCreatePerMin) {
 				http.Error(w, "too many requests", http.StatusTooManyRequests)
 				return
 			}
@@ -221,10 +233,13 @@ func (h *Handler) createShortLink(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !isJSONContentType(r.Header.Get("Content-Type")) {
+		if h.metrics != nil {
+			h.metrics.IncErrors()
+		}
 		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, h.cfg.MaxCreateBodyBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, h.cfg.Share.MaxCreateBodyBytes)
 	var req CreateShortLinkRequest
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -238,8 +253,8 @@ func (h *Handler) createShortLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate video exists and is public via video-service share-preview API
-	if err := h.validateVideoPublic(r.Context(), videoID); err != nil {
+	// Validate video is shareable via feed share-preview aggregation.
+	if err := h.validateVideoShareable(r.Context(), videoID); err != nil {
 		slog.Debug("create short link: video not public or not found", "video_id", videoID, "error", err)
 		http.Error(w, "video not found or not public", http.StatusBadRequest)
 		return
@@ -265,7 +280,7 @@ func (h *Handler) createShortLink(w http.ResponseWriter, r *http.Request) {
 		createdBy = &id
 	}
 
-	code, err := codegen.GenerateShortCode(h.cfg.ShortCodeLen)
+	code, err := codegen.GenerateShortCode(h.cfg.Share.ShortCodeLen)
 	if err != nil {
 		slog.Error("failed to generate short code", "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -276,20 +291,28 @@ func (h *Handler) createShortLink(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if isUniqueViolation(err) {
 			// Retry once with new code (collision)
-			code, _ = codegen.GenerateShortCode(h.cfg.ShortCodeLen)
+			code, _ = codegen.GenerateShortCode(h.cfg.Share.ShortCodeLen)
 			link, err = h.repo.Create(r.Context(), videoID, code, createdBy)
 		}
 		if err != nil {
+			if h.metrics != nil {
+				h.metrics.IncErrors()
+			}
 			slog.Error("failed to create share link", "error", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 	}
 
-	base := strings.TrimSuffix(h.cfg.BaseURL, "/")
+	base := strings.TrimSuffix(h.cfg.Share.BaseURL, "/")
 	resp := CreateShortLinkResponse{
 		ShortCode: link.Code,
 		ShortURL:  base + "/s/" + link.Code,
+	}
+	if h.publisher != nil {
+		if err := h.publisher.PublishShareCreated(r.Context(), link.VideoID.String(), link.Code); err != nil {
+			slog.Warn("publish share created failed", "error", err)
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
@@ -303,6 +326,9 @@ func (h *Handler) redirect(w http.ResponseWriter, r *http.Request, code string) 
 	}
 	link, err := h.repo.GetByCode(r.Context(), code)
 	if err != nil {
+		if h.metrics != nil {
+			h.metrics.IncErrors()
+		}
 		slog.Error("get by code failed", "code", code, "error", err)
 		http.Error(w, "not found", http.StatusNotFound)
 		return
@@ -330,33 +356,36 @@ func (h *Handler) redirect(w http.ResponseWriter, r *http.Request, code string) 
 			slog.Warn("record click failed", "error", err)
 		}
 	}(link.ID, referrer, uaHash, region)
+	if h.publisher != nil {
+		if err := h.publisher.PublishShareClicked(r.Context(), link.VideoID.String(), link.Code); err != nil {
+			slog.Warn("publish share clicked failed", "error", err)
+		}
+	}
 
-	redirectURL := strings.TrimSuffix(h.cfg.BaseURL, "/") + "/v/" + link.VideoID.String()
+	redirectURL := strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/v/" + link.VideoID.String()
 	w.Header().Set("Location", redirectURL)
 	w.WriteHeader(http.StatusFound)
 }
 
-// validateVideoPublic returns nil if the video exists and is public (video-service share-preview returns 200).
-func (h *Handler) validateVideoPublic(ctx context.Context, videoID uuid.UUID) error {
-	baseURL := strings.TrimSuffix(h.cfg.VideoServiceSharePreview, "/")
-	previewURL := baseURL + "/share-preview/" + videoID.String()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, previewURL, nil)
+// validateVideoShareable returns nil if feed share preview exists for the video.
+func (h *Handler) validateVideoShareable(ctx context.Context, videoID uuid.UUID) error {
+	if h.feedClient == nil {
+		return errors.New("feed client unavailable")
+	}
+	validateCtx, cancel := context.WithTimeout(ctx, h.cfg.Share.ValidateVideoTimeout)
+	defer cancel()
+	preview, err := h.feedClient.GetSharePreviewWithRetry(validateCtx, videoID.String(), 2)
 	if err != nil {
 		return err
 	}
-	resp, err := h.validateHTTPClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return errors.New("video not found or not public")
+	if preview == nil {
+		return errors.New("video not found or not shareable")
 	}
 	return nil
 }
 
 func (h *Handler) homepageRedirect(w http.ResponseWriter, _ *http.Request) {
-	url := strings.TrimSpace(h.cfg.HomepageRedirectURL)
+	url := strings.TrimSpace(h.cfg.Share.HomepageRedirectURL)
 	if url == "" {
 		url = "https://neosenth.com"
 	}
@@ -378,35 +407,87 @@ func (h *Handler) serveVideoPreview(w http.ResponseWriter, r *http.Request, vide
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), h.cfg.FeedPreviewTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), h.cfg.Dependencies.FeedServiceTimeout)
 	defer cancel()
-	preview, err := h.feedClient.GetSharePreview(ctx, videoID.String())
-	if err != nil {
-		slog.Error("share-preview request failed", "error", err, "video_id", videoID)
-		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
-		return
+	var preview *feedclient.FeedVideo
+	if h.cache != nil {
+		if cached, stale, found, cacheErr := h.cache.Get(ctx, videoID.String()); cacheErr == nil && found && !stale {
+			preview = cached
+			if h.metrics != nil {
+				h.metrics.IncCacheHit()
+			}
+		} else if found && stale {
+			if h.metrics != nil {
+				h.metrics.IncCacheStale()
+			}
+		}
+	}
+	if preview == nil {
+		if h.metrics != nil {
+			h.metrics.IncCacheMiss()
+		}
+		p, err := h.feedClient.GetSharePreviewWithRetry(ctx, videoID.String(), 2)
+		if err != nil {
+			// Stale fallback when upstream fails.
+			if h.cache != nil {
+				if cached, stale, found, cacheErr := h.cache.Get(ctx, videoID.String()); cacheErr == nil && found && stale {
+					preview = cached
+					if h.metrics != nil {
+						h.metrics.IncFeedFallbackServed()
+					}
+				}
+			}
+			if preview == nil {
+				if h.metrics != nil {
+					h.metrics.IncErrors()
+				}
+				slog.Error("share-preview request failed", "error", err, "video_id", videoID)
+				http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+				return
+			}
+		} else {
+			preview = p
+			if preview != nil && h.cache != nil {
+				if cacheErr := h.cache.Set(ctx, videoID.String(), preview); cacheErr != nil {
+					slog.Warn("preview cache set failed", "error", cacheErr)
+				}
+			}
+		}
 	}
 	if preview == nil {
 		http.NotFound(w, r)
 		return
 	}
-	appLink := strings.TrimSpace(preview.AppDeepLink)
-	if appLink == "" || !isSafeHTTPURL(appLink) {
-		appLink = strings.TrimSuffix(h.cfg.BaseURL, "/") + "/v/" + videoID.String()
-	}
+	appLink := strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/v/" + videoID.String()
 	title := "ViHi"
-	if preview.CreatorName != "" {
-		title = "ViHi – " + html.EscapeString(preview.CreatorName)
+	if preview.Creator != nil && preview.Creator.Username != "" {
+		title = "ViHi – " + html.EscapeString(preview.Creator.Username)
 	}
 	caption := html.EscapeString(preview.Caption)
 	thumb := html.EscapeString(preview.ThumbnailURL)
-	avatar := html.EscapeString(preview.CreatorAvatarURL)
-	creatorName := html.EscapeString(preview.CreatorName)
+	avatar := ""
+	creatorName := ""
+	if preview.Creator != nil {
+		avatar = html.EscapeString(preview.Creator.AvatarURL)
+		creatorName = html.EscapeString(preview.Creator.Username)
+	}
 	// Format counts for display (e.g. "1.2K" or plain number)
 	likeStr := formatCount(preview.LikeCount)
 	commentStr := formatCount(preview.CommentCount)
 	shareStr := formatCount(preview.ShareCount)
 	statsHTML := `<p style="margin:0.5rem 0;color:#666;font-size:0.9rem;">` + likeStr + " likes · " + commentStr + " comments · " + shareStr + " shares</p>"
+	jobHTML := ""
+	if preview.Job != nil {
+		jobTitle := html.EscapeString(preview.Job.Title)
+		status := html.EscapeString(strings.TrimPrefix(preview.Job.JobStatus, "JOB_STATUS_"))
+		currency := html.EscapeString(preview.Job.Currency)
+		budget := formatBudget(preview.Job.BudgetMin, preview.Job.BudgetMax, currency)
+		jobHTML = `<div style="margin:1rem 0;padding:0.75rem;border:1px solid #e5e7eb;border-radius:12px;text-align:left;">` +
+			`<p style="margin:0 0 .25rem;font-weight:600;color:#111;">` + jobTitle + `</p>` +
+			`<p style="margin:0;color:#4b5563;font-size:0.9rem;">Budget: ` + budget + `</p>` +
+			`<p style="margin:.25rem 0 0;color:#4b5563;font-size:0.9rem;">Status: ` + status + ` · Bids: ` + fmt.Sprintf("%d", preview.Job.BidCount) + `</p>` +
+			`</div>`
+	}
 	creatorBlock := ""
 	if creatorName != "" || avatar != "" {
 		avatarImg := ""
@@ -433,6 +514,7 @@ func (h *Handler) serveVideoPreview(w http.ResponseWriter, r *http.Request, vide
   <img src="` + thumb + `" alt="Video thumbnail" style="width:100%;border-radius:12px;display:block;">
   ` + creatorBlock + `
   <p style="margin:1rem 0;color:#333;">` + caption + `</p>
+  ` + jobHTML + `
   ` + statsHTML + `
   <a href="` + html.EscapeString(appLink) + `" style="display:inline-block;margin-top:1rem;padding:12px 24px;background:#000;color:#fff;text-decoration:none;border-radius:8px;">Open in ViHi</a>
 </body>
@@ -452,6 +534,23 @@ func formatCount(n int64) string {
 	return fmt.Sprintf("%d", n)
 }
 
+func formatBudget(min, max int64, currency string) string {
+	c := strings.TrimSpace(currency)
+	if c == "" {
+		c = "INR"
+	}
+	if min <= 0 && max <= 0 {
+		return "Negotiable"
+	}
+	if max > 0 && min > 0 && max >= min {
+		return fmt.Sprintf("%s %d - %s %d", c, min, c, max)
+	}
+	if max > 0 {
+		return fmt.Sprintf("Up to %s %d", c, max)
+	}
+	return fmt.Sprintf("From %s %d", c, min)
+}
+
 // Android App Links: https://developer.android.com/training/app-links/verify-android-applinks
 type assetLinksTarget struct {
 	Namespace              string   `json:"namespace"`
@@ -466,13 +565,13 @@ type assetLinksEntry struct {
 func (h *Handler) serveAssetLinks(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	var payload []assetLinksEntry
-	if h.cfg.AndroidPackageName != "" && len(h.cfg.AndroidSHA256Fingerprints) > 0 {
+	if h.cfg.AppLinks.AndroidPackageName != "" && len(h.cfg.AppLinks.AndroidSHA256Fingerprints) > 0 {
 		payload = []assetLinksEntry{{
 			Relation: []string{"delegate_permission/common.handle_all_urls"},
 			Target: assetLinksTarget{
 				Namespace:              "android_app",
-				PackageName:            h.cfg.AndroidPackageName,
-				SHA256CertFingerprints: h.cfg.AndroidSHA256Fingerprints,
+				PackageName:            h.cfg.AppLinks.AndroidPackageName,
+				SHA256CertFingerprints: h.cfg.AppLinks.AndroidSHA256Fingerprints,
 			},
 		}}
 	}
@@ -499,9 +598,9 @@ func (h *Handler) serveAppleAppSiteAssociation(w http.ResponseWriter) {
 	payload := appleAppSiteAssociation{
 		AppLinks: appleAppLinks{Apps: []interface{}{}},
 	}
-	if h.cfg.AppleTeamID != "" && h.cfg.AppleBundleID != "" {
+	if h.cfg.AppLinks.AppleTeamID != "" && h.cfg.AppLinks.AppleBundleID != "" {
 		payload.AppLinks.Details = []appleAppLinkDetail{{
-			AppID: h.cfg.AppleTeamID + "." + h.cfg.AppleBundleID,
+			AppID: h.cfg.AppLinks.AppleTeamID + "." + h.cfg.AppLinks.AppleBundleID,
 			Paths: []string{"/v/*"},
 		}}
 	}
@@ -558,7 +657,7 @@ func sanitizeReferrer(raw string) string {
 }
 
 func (h *Handler) authenticateCreateRequest(ctx context.Context, authHeader string) (*userclient.ValidateTokenResult, error) {
-	if !h.cfg.RequireCreateAuth {
+	if !h.cfg.Dependencies.ShareCreateAuthEnabled {
 		return nil, nil
 	}
 	if h.userClient == nil {
@@ -568,7 +667,7 @@ func (h *Handler) authenticateCreateRequest(ctx context.Context, authHeader stri
 	if err != nil {
 		return nil, err
 	}
-	validateCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	validateCtx, cancel := context.WithTimeout(ctx, h.cfg.Dependencies.UserServiceTimeout)
 	defer cancel()
 	res, err := h.userClient.ValidateToken(validateCtx, token)
 	if err != nil {

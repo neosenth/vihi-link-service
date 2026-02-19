@@ -10,14 +10,18 @@ import (
 
 func newTestHandler() *Handler {
 	return New(&config.Config{
-		BaseURL:                 "https://vihi.neosenth.com",
-		HomepageRedirectURL:     "https://neosenth.com",
-		RateLimitCreatePerMin:   100,
-		RateLimitRedirectPerMin: 100,
-		RateLimitPreviewPerMin:  100,
-		RequireCreateAuth:       true,
-		MaxCreateBodyBytes:      1024,
-	}, nil, nil, nil)
+		Share: config.ShareConfig{
+			BaseURL:                 "https://vihi.neosenth.com",
+			HomepageRedirectURL:     "https://neosenth.com",
+			RateLimitCreatePerMin:   100,
+			RateLimitRedirectPerMin: 100,
+			RateLimitPreviewPerMin:  100,
+			MaxCreateBodyBytes:      1024,
+		},
+		Dependencies: config.DependenciesConfig{
+			ShareCreateAuthEnabled: true,
+		},
+	}, nil, nil, nil, nil, nil, nil)
 }
 
 func TestPostShortLinksRequiresAuth(t *testing.T) {
