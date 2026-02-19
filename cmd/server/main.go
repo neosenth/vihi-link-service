@@ -121,22 +121,35 @@ func connectDB(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, error) {
 }
 
 func connectRedis(ctx context.Context, cfg *config.Config) redis.UniversalClient {
-	if len(cfg.Redis.SentinelAddrs) == 0 && cfg.Redis.Addr == "" {
-		return nil
-	}
-	opts := &redis.UniversalOptions{
-		Addrs:            []string{cfg.Redis.Addr},
-		MasterName:       cfg.Redis.MasterName,
-		Password:         cfg.Redis.Password,
-		SentinelPassword: cfg.Redis.SentinelPassword,
-		DB:               cfg.Redis.DB,
-		PoolSize:         cfg.Redis.PoolSize,
-		MinIdleConns:     cfg.Redis.MinIdleConns,
-	}
+	var client redis.UniversalClient
 	if cfg.Redis.Mode == "sentinel" {
-		opts.Addrs = cfg.Redis.SentinelAddrs
+		if len(cfg.Redis.SentinelAddrs) == 0 {
+			return nil
+		}
+		failoverOpts := &redis.FailoverOptions{
+			MasterName:    cfg.Redis.MasterName,
+			SentinelAddrs: cfg.Redis.SentinelAddrs,
+			Password:      cfg.Redis.Password,
+			DB:            cfg.Redis.DB,
+			PoolSize:      cfg.Redis.PoolSize,
+			MinIdleConns:  cfg.Redis.MinIdleConns,
+		}
+		if cfg.Redis.SentinelPassword != "" {
+			failoverOpts.SentinelPassword = cfg.Redis.SentinelPassword
+		}
+		client = redis.NewFailoverClient(failoverOpts)
+	} else {
+		if cfg.Redis.Addr == "" {
+			return nil
+		}
+		client = redis.NewClient(&redis.Options{
+			Addr:         cfg.Redis.Addr,
+			Password:     cfg.Redis.Password,
+			DB:           cfg.Redis.DB,
+			PoolSize:     cfg.Redis.PoolSize,
+			MinIdleConns: cfg.Redis.MinIdleConns,
+		})
 	}
-	client := redis.NewUniversalClient(opts)
 	if err := client.Ping(ctx).Err(); err != nil {
 		slog.Warn("redis unavailable; preview cache disabled", "error", err)
 		_ = client.Close()
