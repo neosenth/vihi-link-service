@@ -46,6 +46,7 @@ WORKDIR /app
 
 # Copy binary from builder
 COPY --from=builder /build/server .
+COPY --from=builder /build/public ./public
 
 # Copy migrations and migrate binary for init container usage
 COPY --from=builder /build/migrations ./migrations

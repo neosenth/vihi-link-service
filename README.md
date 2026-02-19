@@ -6,6 +6,8 @@ HTTP service for short share links, click stats, and web preview at the share do
 
 - **GET /** – 302 redirect to `SHARE_HOMEPAGE_REDIRECT_URL` (e.g. https://neosenth.com).
 - **GET /v/:videoId** – Fetches share-preview from feed-service and serves HTML (thumbnail, caption, creator/stats, and job metadata when available, plus “Open in ViHi” App Link). For web/social preview when opening a share link in a browser.
+- **GET /favicon.ico** – Serves the preview favicon from `public/favicon.ico`.
+- **GET /public/:asset** – Serves whitelisted preview assets (e.g. logo overlays).
 - **GET /s/:code** – 302 redirect to `{SHARE_BASE_URL}/v/{videoId}` and records a click (referrer, user_agent hash).
 - **POST /api/short-links** (JSON, authenticated by Bearer token when `SHARE_CREATE_AUTH_ENABLED=true`)
   - Body: `{"video_id": "uuid", "created_by_user_id": "uuid" (optional)}`
@@ -24,7 +26,7 @@ HTTP service for short share links, click stats, and web preview at the share do
 - Database: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSLMODE`, `DB_MAX_OPEN_CONNS`, `DB_MAX_IDLE_CONNS`, `DB_CONN_MAX_LIFETIME`, `DB_CONN_MAX_IDLE_TIME`.
 - Redis (supports standalone + sentinel): `REDIS_MODE`, `REDIS_ADDR`, `REDIS_MASTER_NAME`, `REDIS_SENTINEL_ADDRS`, `REDIS_PASSWORD`, `REDIS_SENTINEL_PASSWORD`, `REDIS_DB`, `REDIS_POOL_SIZE`, `REDIS_MIN_IDLE_CONNS`, `REDIS_KEY_PREFIX`.
 - Kafka (single topic): `KAFKA_BROKERS`, `KAFKA_CONSUMER_GROUP`, `KAFKA_TOPIC_EVENTS`.
-- App Links (optional): `ANDROID_PACKAGE_NAME`, `ANDROID_SHA256_FINGERPRINTS`, `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`.
+- App Links (optional): `ANDROID_PACKAGE_NAME`, `ANDROID_SHA256_FINGERPRINTS`, `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, `OPEN_APP_DEEPLINK_TEMPLATE`, `ANDROID_PLAY_STORE_URL`, `APPLE_APP_STORE_URL`.
 
 ## DB
 

@@ -13,6 +13,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -111,6 +113,11 @@ func (s *rateLimitStore) sweepExpiredLocked(now time.Time) {
 
 var shortCodeRe = regexp.MustCompile(`^[A-Za-z0-9]{1,32}$`)
 
+var publicAssetFiles = map[string]struct{}{
+	"vihi-logo-280px.png":    {},
+	"vihi-logo-280px-2x.png": {},
+}
+
 func isValidShortCode(code string) bool {
 	return shortCodeRe.MatchString(code)
 }
@@ -172,6 +179,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
+		if path == "favicon.ico" {
+			h.serveFavicon(w, r)
+			return
+		}
+		if parts[0] == "public" && len(parts) == 2 {
+			h.servePublicAsset(w, r, parts[1])
+			return
+		}
 		if path == "metrics" && h.metrics != nil {
 			h.metrics.ServeHTTP(w, r)
 			return
@@ -458,7 +473,9 @@ func (h *Handler) serveVideoPreview(w http.ResponseWriter, r *http.Request, vide
 		http.NotFound(w, r)
 		return
 	}
-	appLink := strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/v/" + videoID.String()
+	webURL := h.buildWebPreviewURL(videoID)
+	deepLink := h.buildOpenAppDeepLink(videoID)
+	storeFallbackURL := h.buildStoreFallbackURL(videoID, r.UserAgent())
 	title := "ViHi"
 	if preview.Creator != nil && preview.Creator.Username != "" {
 		title = "ViHi – " + html.EscapeString(preview.Creator.Username)
@@ -475,17 +492,17 @@ func (h *Handler) serveVideoPreview(w http.ResponseWriter, r *http.Request, vide
 	likeStr := formatCount(preview.LikeCount)
 	commentStr := formatCount(preview.CommentCount)
 	shareStr := formatCount(preview.ShareCount)
-	statsHTML := `<p style="margin:0.5rem 0;color:#666;font-size:0.9rem;">` + likeStr + " likes · " + commentStr + " comments · " + shareStr + " shares</p>"
+	statsHTML := `<p class="stats">` + likeStr + " likes · " + commentStr + " comments · " + shareStr + " shares</p>"
 	jobHTML := ""
 	if preview.Job != nil {
 		jobTitle := html.EscapeString(preview.Job.Title)
 		status := html.EscapeString(strings.TrimPrefix(preview.Job.JobStatus, "JOB_STATUS_"))
 		currency := html.EscapeString(preview.Job.Currency)
 		budget := formatBudget(preview.Job.BudgetMin, preview.Job.BudgetMax, currency)
-		jobHTML = `<div style="margin:1rem 0;padding:0.75rem;border:1px solid #e5e7eb;border-radius:12px;text-align:left;">` +
-			`<p style="margin:0 0 .25rem;font-weight:600;color:#111;">` + jobTitle + `</p>` +
+		jobHTML = `<div style="margin:12px 0;padding:12px;border:1px solid #e5e7eb;border-radius:12px;text-align:left;background:#fafafa;">` +
+			`<p style="margin:0 0 4px;font-weight:600;color:#111;">` + jobTitle + `</p>` +
 			`<p style="margin:0;color:#4b5563;font-size:0.9rem;">Budget: ` + budget + `</p>` +
-			`<p style="margin:.25rem 0 0;color:#4b5563;font-size:0.9rem;">Status: ` + status + ` · Bids: ` + fmt.Sprintf("%d", preview.Job.BidCount) + `</p>` +
+			`<p style="margin:4px 0 0;color:#4b5563;font-size:0.9rem;">Status: ` + status + ` · Bids: ` + fmt.Sprintf("%d", preview.Job.BidCount) + `</p>` +
 			`</div>`
 	}
 	creatorBlock := ""
@@ -494,7 +511,7 @@ func (h *Handler) serveVideoPreview(w http.ResponseWriter, r *http.Request, vide
 		if avatar != "" {
 			avatarImg = `<img src="` + avatar + `" alt="" style="width:32px;height:32px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px;">`
 		}
-		creatorBlock = `<p style="margin:0.5rem 0 1rem;text-align:left;display:flex;align-items:center;">` + avatarImg + `<span style="font-weight:500;">` + creatorName + `</span></p>`
+		creatorBlock = `<p style="margin:10px 0 12px;text-align:left;display:flex;align-items:center;">` + avatarImg + `<span style="font-weight:500;">` + creatorName + `</span></p>`
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	setHTMLSecurityHeaders(w)
@@ -504,19 +521,131 @@ func (h *Handler) serveVideoPreview(w http.ResponseWriter, r *http.Request, vide
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  <meta name="theme-color" content="#f26f33">
   <title>` + title + `</title>
   <meta property="og:title" content="` + title + `">
   <meta property="og:description" content="` + caption + `">
   <meta property="og:image" content="` + thumb + `">
-  <meta property="og:url" content="` + html.EscapeString(appLink) + `">
+  <meta property="og:url" content="` + html.EscapeString(webURL) + `">
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      background: #f5f7fb;
+      color: #111827;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 12px;
+    }
+    .card {
+      width: 100%;
+      max-width: 520px;
+      background: #ffffff;
+      border-radius: 18px;
+      box-shadow: 0 16px 40px rgba(2, 6, 23, 0.12);
+      overflow: hidden;
+    }
+    .thumb-link {
+      position: relative;
+      display: block;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .thumb {
+      width: 100%;
+      display: block;
+      aspect-ratio: 9 / 16;
+      object-fit: cover;
+      background: #0f172a;
+    }
+    .logo-overlay {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      width: clamp(82px, 22vw, 124px);
+      pointer-events: none;
+      filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.35));
+      opacity: 0.96;
+    }
+    .content {
+      padding: 14px 14px 18px;
+    }
+    .caption {
+      margin: 0;
+      color: #1f2937;
+      font-size: 0.98rem;
+      line-height: 1.42;
+      text-align: left;
+      word-break: break-word;
+    }
+    .stats {
+      margin: 10px 0 0;
+      color: #6b7280;
+      font-size: 0.9rem;
+      text-align: left;
+    }
+    .open-btn {
+      display: block;
+      width: 100%;
+      margin-top: 12px;
+      padding: 13px 16px;
+      border-radius: 12px;
+      text-decoration: none;
+      text-align: center;
+      font-weight: 700;
+      background: #111827;
+      color: #ffffff;
+    }
+    @media (max-width: 420px) {
+      .content { padding: 12px; }
+      .open-btn { padding: 12px 14px; }
+    }
+  </style>
 </head>
-<body style="font-family:system-ui,sans-serif;max-width:480px;margin:2rem auto;padding:1rem;text-align:center;">
-  <img src="` + thumb + `" alt="Video thumbnail" style="width:100%;border-radius:12px;display:block;">
-  ` + creatorBlock + `
-  <p style="margin:1rem 0;color:#333;">` + caption + `</p>
-  ` + jobHTML + `
-  ` + statsHTML + `
-  <a href="` + html.EscapeString(appLink) + `" style="display:inline-block;margin-top:1rem;padding:12px 24px;background:#000;color:#fff;text-decoration:none;border-radius:8px;">Open in ViHi</a>
+<body>
+  <main class="card">
+    <a class="thumb-link" href="` + html.EscapeString(deepLink) + `" data-open-vihi="1">
+      <img class="thumb" src="` + thumb + `" alt="Video thumbnail">
+      <img class="logo-overlay" src="/public/vihi-logo-280px.png" srcset="/public/vihi-logo-280px.png 1x, /public/vihi-logo-280px-2x.png 2x" alt="">
+    </a>
+    <section class="content">
+      ` + creatorBlock + `
+      <p class="caption">` + caption + `</p>
+      ` + jobHTML + `
+      ` + statsHTML + `
+      <a class="open-btn" href="` + html.EscapeString(deepLink) + `" data-open-vihi="1">Open in ViHi</a>
+    </section>
+  </main>
+  <script>
+    (function () {
+      var deepLink = ` + fmt.Sprintf("%q", deepLink) + `;
+      var fallbackURL = ` + fmt.Sprintf("%q", storeFallbackURL) + `;
+      function openVihi(e) {
+        if (e) e.preventDefault();
+        var opened = false;
+        var onHidden = function () {
+          if (document.hidden) opened = true;
+        };
+        document.addEventListener("visibilitychange", onHidden, { once: true });
+        window.location.href = deepLink;
+        window.setTimeout(function () {
+          if (!opened && !document.hidden) {
+            window.location.href = fallbackURL;
+          }
+        }, 1200);
+      }
+      var links = document.querySelectorAll("[data-open-vihi='1']");
+      for (var i = 0; i < links.length; i++) {
+        links[i].addEventListener("click", openVihi);
+      }
+    })();
+  </script>
 </body>
 </html>`))
 }
@@ -549,6 +678,54 @@ func formatBudget(min, max int64, currency string) string {
 		return fmt.Sprintf("Up to %s %d", c, max)
 	}
 	return fmt.Sprintf("From %s %d", c, min)
+}
+
+func (h *Handler) buildWebPreviewURL(videoID uuid.UUID) string {
+	return strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/v/" + videoID.String()
+}
+
+func (h *Handler) buildOpenAppDeepLink(videoID uuid.UUID) string {
+	tmpl := strings.TrimSpace(h.cfg.AppLinks.OpenAppDeepLinkTemplate)
+	if tmpl == "" {
+		tmpl = "vihi://video/%s"
+	}
+	if strings.Contains(tmpl, "%s") {
+		return fmt.Sprintf(tmpl, videoID.String())
+	}
+	return strings.TrimSuffix(tmpl, "/") + "/" + videoID.String()
+}
+
+func isIOSUserAgent(ua string) bool {
+	u := strings.ToLower(ua)
+	return strings.Contains(u, "iphone") || strings.Contains(u, "ipad") || strings.Contains(u, "ipod")
+}
+
+func isAndroidUserAgent(ua string) bool {
+	return strings.Contains(strings.ToLower(ua), "android")
+}
+
+func (h *Handler) resolveAndroidPlayStoreURL() string {
+	if u := strings.TrimSpace(h.cfg.AppLinks.AndroidPlayStoreURL); u != "" {
+		return u
+	}
+	if pkg := strings.TrimSpace(h.cfg.AppLinks.AndroidPackageName); pkg != "" {
+		return "https://play.google.com/store/apps/details?id=" + url.QueryEscape(pkg)
+	}
+	return ""
+}
+
+func (h *Handler) buildStoreFallbackURL(videoID uuid.UUID, ua string) string {
+	if isIOSUserAgent(ua) {
+		if appStore := strings.TrimSpace(h.cfg.AppLinks.AppleAppStoreURL); appStore != "" {
+			return appStore
+		}
+	}
+	if isAndroidUserAgent(ua) {
+		if playStore := h.resolveAndroidPlayStoreURL(); playStore != "" {
+			return playStore
+		}
+	}
+	return h.buildWebPreviewURL(videoID)
 }
 
 // Android App Links: https://developer.android.com/training/app-links/verify-android-applinks
@@ -626,7 +803,39 @@ func setHTMLSecurityHeaders(w http.ResponseWriter) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self' https: data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'")
+}
+
+func (h *Handler) publicFilePath(filename string) (string, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(wd, "public", filename), nil
+}
+
+func (h *Handler) serveFavicon(w http.ResponseWriter, r *http.Request) {
+	p, err := h.publicFilePath("favicon.ico")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeFile(w, r, p)
+}
+
+func (h *Handler) servePublicAsset(w http.ResponseWriter, r *http.Request, filename string) {
+	if _, ok := publicAssetFiles[filename]; !ok {
+		http.NotFound(w, r)
+		return
+	}
+	p, err := h.publicFilePath(filename)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	http.ServeFile(w, r, p)
 }
 
 func isJSONContentType(contentType string) bool {

@@ -97,6 +97,9 @@ type AppLinksConfig struct {
 	AndroidSHA256Fingerprints []string
 	AppleTeamID               string
 	AppleBundleID             string
+	OpenAppDeepLinkTemplate   string
+	AndroidPlayStoreURL       string
+	AppleAppStoreURL          string
 }
 
 // Load loads configuration from environment.
@@ -173,6 +176,9 @@ func Load() (*Config, error) {
 			AndroidSHA256Fingerprints: getEnvSlice("ANDROID_SHA256_FINGERPRINTS", []string{}),
 			AppleTeamID:               getEnv("APPLE_TEAM_ID", ""),
 			AppleBundleID:             getEnv("APPLE_BUNDLE_ID", ""),
+			OpenAppDeepLinkTemplate:   getEnv("OPEN_APP_DEEPLINK_TEMPLATE", "vihi://vihi.neosenth.com/v/%s"),
+			AndroidPlayStoreURL:       getEnv("ANDROID_PLAY_STORE_URL", ""),
+			AppleAppStoreURL:          getEnv("APPLE_APP_STORE_URL", ""),
 		},
 	}
 
@@ -208,6 +214,16 @@ func (c *Config) validate() error {
 	}
 	if c.Dependencies.ShareCreateAuthEnabled {
 		if err := mustBeValidURL("USER_SERVICE_URL", c.Dependencies.UserServiceURL, false); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(c.AppLinks.AndroidPlayStoreURL) != "" {
+		if err := mustBeValidURL("ANDROID_PLAY_STORE_URL", c.AppLinks.AndroidPlayStoreURL, false); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(c.AppLinks.AppleAppStoreURL) != "" {
+		if err := mustBeValidURL("APPLE_APP_STORE_URL", c.AppLinks.AppleAppStoreURL, false); err != nil {
 			return err
 		}
 	}
