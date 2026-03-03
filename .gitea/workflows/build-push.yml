@@ -4,6 +4,9 @@ env:
   DOCKER_REGISTRY: cr.xsenth.com
   DOCKER_IMAGE: cr.xsenth.com/neosenth/vihi-share-link-service
   DOCKER_CACHE: cr.xsenth.com/neosenth/cache:vihi-share-link-service
+  BUILDX_CACHE_DIR: /cache/buildx/shared
+  BUILDX_CACHE_LOCK: /cache/buildx/shared.lock
+  BUILDX_CACHE_LOCK_TIMEOUT: "180"
 
 on:
   push:
@@ -68,8 +71,25 @@ jobs:
           username: ${{ secrets.DOCKER_USER }}
           password: ${{ secrets.DOCKER_TOKEN }}
 
-      - name: Ensure buildx local cache directories
-        run: mkdir -p /data/cache/buildx /data/cache/buildx-new
+      - name: Configure buildx local cache
+        id: buildx-cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_id="${GITHUB_RUN_ID:-$(date +%s)}"
+          run_attempt="${GITHUB_RUN_ATTEMPT:-1}"
+          cache_new_dir="/cache/buildx/shared-new-${run_id}-${run_attempt}"
+          mkdir -p /cache/buildx "${BUILDX_CACHE_DIR}" "${cache_new_dir}"
+          echo "cache_new_dir=${cache_new_dir}" >> "$GITHUB_OUTPUT"
+          echo "cache_to=type=local,dest=${cache_new_dir},mode=max" >> "$GITHUB_OUTPUT"
+
+          if [ -f "${BUILDX_CACHE_DIR}/index.json" ]; then
+            echo "cache_from=type=local,src=${BUILDX_CACHE_DIR}" >> "$GITHUB_OUTPUT"
+            echo "Using existing local buildx cache."
+          else
+            echo "cache_from=" >> "$GITHUB_OUTPUT"
+            echo "No existing local buildx cache index found; skipping cache import for this run."
+          fi
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
@@ -79,15 +99,30 @@ jobs:
           platforms: linux/amd64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=local,src=/data/cache/buildx
-          cache-to: type=local,dest=/data/cache/buildx-new,mode=max
+          cache-from: ${{ steps.buildx-cache.outputs.cache_from }}
+          cache-to: ${{ steps.buildx-cache.outputs.cache_to }}
 
       # Rotate cache to prevent indefinite growth
       # https://github.com/docker/build-push-action/issues/252
       - name: Rotate build cache
+        shell: bash
         run: |
-          rm -rf /data/cache/buildx
-          mv /data/cache/buildx-new /data/cache/buildx || true
+          set -euo pipefail
+          cache_new_dir="${{ steps.buildx-cache.outputs.cache_new_dir }}"
+          exec 9>"${BUILDX_CACHE_LOCK}"
+          if flock -w "${BUILDX_CACHE_LOCK_TIMEOUT}" 9; then
+            if [ -f "${cache_new_dir}/index.json" ]; then
+              rm -rf "${BUILDX_CACHE_DIR}"
+              mv "${cache_new_dir}" "${BUILDX_CACHE_DIR}"
+              echo "Rotated local buildx cache."
+            else
+              echo "No valid exported cache found at ${cache_new_dir}/index.json; keeping previous cache."
+              rm -rf "${cache_new_dir}"
+            fi
+          else
+            echo "Timed out acquiring cache lock after ${BUILDX_CACHE_LOCK_TIMEOUT}s; skipping rotate."
+            rm -rf "${cache_new_dir}" || true
+          fi
 
       - name: Image info
         run: |
