@@ -4,37 +4,65 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"time"
 
-	"github.com/segmentio/kafka-go"
+	"github.com/nats-io/nats.go"
 
 	"vihi-share-link-service/internal/previewcache"
 )
 
 type InvalidationConsumer struct {
-	reader *kafka.Reader
+	nc     *nats.Conn
+	sub    *nats.Subscription
 	cache  *previewcache.Cache
 	stopCh chan struct{}
 }
 
-func NewInvalidationConsumer(brokers []string, topicEvents, consumerGroup string, cache *previewcache.Cache) *InvalidationConsumer {
-	if len(brokers) == 0 || topicEvents == "" || consumerGroup == "" || cache == nil || !cache.Enabled() {
+func NewInvalidationConsumer(servers []string, authToken, subjectEvents, durableName string, cache *previewcache.Cache) *InvalidationConsumer {
+	if len(servers) == 0 || subjectEvents == "" || durableName == "" || cache == nil || !cache.Enabled() {
 		return &InvalidationConsumer{}
 	}
-	reader := kafka.NewReader(kafka.ReaderConfig{
-		Brokers: brokers,
-		Topic:   topicEvents,
-		GroupID: consumerGroup + "-cache-invalidator",
-	})
+	natsServers := strings.Join(servers, ",")
+	if natsServers == "" || strings.TrimSpace(authToken) == "" {
+		return &InvalidationConsumer{}
+	}
+	nc, err := nats.Connect(natsServers, nats.Token(authToken), nats.Name("vihi-share-link-cache-invalidator"))
+	if err != nil {
+		slog.Warn("cache invalidator NATS connect failed", "error", err)
+		return &InvalidationConsumer{}
+	}
+	js, err := nc.JetStream()
+	if err != nil {
+		nc.Close()
+		slog.Warn("cache invalidator JetStream init failed", "error", err)
+		return &InvalidationConsumer{}
+	}
+	durable := deriveDurableName(durableName, subjectEvents) + "-cache-invalidator"
+	sub, err := js.PullSubscribe(
+		subjectEvents,
+		durable,
+		nats.BindStream("JOB_SHARE_EVENTS"),
+		nats.ManualAck(),
+		nats.AckExplicit(),
+		nats.AckWait(30*time.Second),
+		nats.MaxDeliver(5),
+	)
+	if err != nil {
+		nc.Close()
+		slog.Warn("cache invalidator subscribe failed", "error", err, "subject", subjectEvents, "durable", durable)
+		return &InvalidationConsumer{}
+	}
 	return &InvalidationConsumer{
-		reader: reader,
+		nc:     nc,
+		sub:    sub,
 		cache:  cache,
 		stopCh: make(chan struct{}),
 	}
 }
 
 func (c *InvalidationConsumer) Enabled() bool {
-	return c != nil && c.reader != nil
+	return c != nil && c.sub != nil
 }
 
 func (c *InvalidationConsumer) Start() {
@@ -49,7 +77,10 @@ func (c *InvalidationConsumer) Stop() {
 		return
 	}
 	close(c.stopCh)
-	_ = c.reader.Close()
+	_ = c.sub.Drain()
+	if c.nc != nil {
+		c.nc.Close()
+	}
 }
 
 func (c *InvalidationConsumer) loop() {
@@ -59,23 +90,39 @@ func (c *InvalidationConsumer) loop() {
 			return
 		default:
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		msg, err := c.reader.FetchMessage(ctx)
-		cancel()
+		msgs, err := c.sub.Fetch(1, nats.MaxWait(2*time.Second))
 		if err != nil {
+			if err != nats.ErrTimeout {
+				slog.Warn("invalidation fetch failed", "error", err)
+			}
 			continue
 		}
-		var payload struct {
-			Type    string `json:"type"`
-			VideoID string `json:"video_id"`
-		}
-		if err := json.Unmarshal(msg.Value, &payload); err == nil && payload.VideoID != "" && payload.Type == "feed.video.updated" {
-			if invErr := c.cache.Invalidate(context.Background(), payload.VideoID); invErr != nil {
-				slog.Warn("preview cache invalidate failed", "error", invErr, "video_id", payload.VideoID)
+		for _, msg := range msgs {
+			var payload struct {
+				Type    string `json:"type"`
+				VideoID string `json:"video_id"`
+			}
+			if err := json.Unmarshal(msg.Data, &payload); err == nil && payload.VideoID != "" && payload.Type == "feed.video.updated" {
+				if invErr := c.cache.Invalidate(context.Background(), payload.VideoID); invErr != nil {
+					slog.Warn("preview cache invalidate failed", "error", invErr, "video_id", payload.VideoID)
+				}
+			}
+			if err := msg.Ack(); err != nil {
+				slog.Warn("invalidation ack failed", "error", err)
 			}
 		}
-		if err := c.reader.CommitMessages(context.Background(), msg); err != nil {
-			slog.Warn("invalidation commit failed", "error", err)
-		}
+	}
+}
+
+func deriveDurableName(base, subject string) string {
+	switch subject {
+	case "vihi.user.events.v1":
+		return base + "-user"
+	case "vihi.chat.events.v1":
+		return base + "-chat"
+	case "vihi.job.events.v1":
+		return base + "-job"
+	default:
+		return base
 	}
 }

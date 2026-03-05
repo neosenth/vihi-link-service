@@ -498,10 +498,10 @@ func (h *Handler) serveVideoPreview(w http.ResponseWriter, r *http.Request, vide
 		jobTitle := html.EscapeString(preview.Job.Title)
 		status := html.EscapeString(strings.TrimPrefix(preview.Job.JobStatus, "JOB_STATUS_"))
 		currency := html.EscapeString(preview.Job.Currency)
-		budget := formatBudget(preview.Job.BudgetMin, preview.Job.BudgetMax, currency)
+		price := formatJobPrice(preview.Job.EstimatedPrice, preview.Job.AcceptedPrice, currency)
 		jobHTML = `<div style="margin:12px 0;padding:12px;border:1px solid #e5e7eb;border-radius:12px;text-align:left;background:#fafafa;">` +
 			`<p style="margin:0 0 4px;font-weight:600;color:#111;">` + jobTitle + `</p>` +
-			`<p style="margin:0;color:#4b5563;font-size:0.9rem;">Budget: ` + budget + `</p>` +
+			`<p style="margin:0;color:#4b5563;font-size:0.9rem;">Price: ` + price + `</p>` +
 			`<p style="margin:4px 0 0;color:#4b5563;font-size:0.9rem;">Status: ` + status + ` · Bids: ` + fmt.Sprintf("%d", preview.Job.BidCount) + `</p>` +
 			`</div>`
 	}
@@ -663,21 +663,18 @@ func formatCount(n int64) string {
 	return fmt.Sprintf("%d", n)
 }
 
-func formatBudget(min, max int64, currency string) string {
+func formatJobPrice(estimated, accepted int64, currency string) string {
 	c := strings.TrimSpace(currency)
 	if c == "" {
 		c = "INR"
 	}
-	if min <= 0 && max <= 0 {
+	if estimated <= 0 && accepted <= 0 {
 		return "Negotiable"
 	}
-	if max > 0 && min > 0 && max >= min {
-		return fmt.Sprintf("%s %d - %s %d", c, min, c, max)
+	if accepted > 0 {
+		return fmt.Sprintf("%s %d", c, accepted)
 	}
-	if max > 0 {
-		return fmt.Sprintf("Up to %s %d", c, max)
-	}
-	return fmt.Sprintf("From %s %d", c, min)
+	return fmt.Sprintf("%s %d", c, estimated)
 }
 
 func (h *Handler) buildWebPreviewURL(videoID uuid.UUID) string {

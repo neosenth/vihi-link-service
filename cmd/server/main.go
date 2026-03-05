@@ -56,9 +56,9 @@ func main() {
 	if redisClient != nil {
 		cache = previewcache.New(redisClient, cfg.Redis.KeyPrefix, cfg.Share.PreviewCacheTTL, cfg.Share.PreviewCacheStaleTTL)
 	}
-	publisher := events.NewPublisher(cfg.Kafka.Brokers, cfg.Kafka.TopicEvents)
+	publisher := events.NewPublisher(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectEvents)
 	defer publisher.Close()
-	invalidations := events.NewInvalidationConsumer(cfg.Kafka.Brokers, cfg.Kafka.TopicEvents, cfg.Kafka.ConsumerGroup, cache)
+	invalidations := events.NewInvalidationConsumer(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectEvents, cfg.NATS.Durable, cache)
 	invalidations.Start()
 	defer invalidations.Stop()
 	metricsCollector := metrics.New()

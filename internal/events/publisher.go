@@ -3,38 +3,56 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
-	"github.com/segmentio/kafka-go"
+	"github.com/nats-io/nats.go"
 )
 
 type Publisher struct {
-	writer *kafka.Writer
+	nc      *nats.Conn
+	js      nats.JetStreamContext
+	subject string
 }
 
-func NewPublisher(brokers []string, topicEvents string) *Publisher {
-	if len(brokers) == 0 {
+func NewPublisher(servers []string, authToken, subjectEvents string) *Publisher {
+	if len(servers) == 0 {
+		return &Publisher{}
+	}
+	natsServers := strings.Join(servers, ",")
+	if natsServers == "" {
+		return &Publisher{}
+	}
+	if strings.TrimSpace(authToken) == "" {
+		return &Publisher{}
+	}
+	nc, err := nats.Connect(natsServers, nats.Token(authToken), nats.Name("vihi-share-link-service-publisher"))
+	if err != nil {
+		return &Publisher{}
+	}
+	js, err := nc.JetStream()
+	if err != nil {
+		nc.Close()
 		return &Publisher{}
 	}
 	return &Publisher{
-		writer: &kafka.Writer{
-			Addr:     kafka.TCP(brokers...),
-			Topic:    topicEvents,
-			Balancer: &kafka.LeastBytes{},
-		},
+		nc:      nc,
+		js:      js,
+		subject: subjectEvents,
 	}
 }
 
 func (p *Publisher) Enabled() bool {
-	return p != nil && p.writer != nil
+	return p != nil && p.js != nil && p.subject != ""
 }
 
 func (p *Publisher) Close() error {
 	if p == nil {
 		return nil
 	}
-	if p.writer != nil {
-		_ = p.writer.Close()
+	if p.nc != nil {
+		p.nc.Close()
 	}
 	return nil
 }
@@ -68,5 +86,12 @@ func (p *Publisher) publish(ctx context.Context, payload map[string]interface{})
 	if err != nil {
 		return err
 	}
-	return p.writer.WriteMessages(ctx, kafka.Message{Value: b})
+	msg := &nats.Msg{
+		Subject: p.subject,
+		Data:    b,
+	}
+	if _, err := p.js.PublishMsg(msg, nats.Context(ctx)); err != nil {
+		return fmt.Errorf("publish event: %w", err)
+	}
+	return nil
 }

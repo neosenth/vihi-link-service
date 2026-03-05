@@ -28,8 +28,8 @@ type JobSummary struct {
 	JobID        string   `json:"job_id"`
 	Title        string   `json:"title"`
 	Tags         []string `json:"tags"`
-	BudgetMin    int64    `json:"budget_min"`
-	BudgetMax    int64    `json:"budget_max"`
+	EstimatedPrice int64  `json:"estimated_price"`
+	AcceptedPrice  int64  `json:"accepted_price"`
 	Currency     string   `json:"currency"`
 	JobStatus    string   `json:"job_status"`
 	BidCount     int32    `json:"bid_count"`
@@ -139,8 +139,8 @@ func (c *Client) GetFeedVideoByVideoID(ctx context.Context, videoID string) (*Fe
 			JobID:        v.Job.JobId,
 			Title:        v.Job.Title,
 			Tags:         v.Job.Tags,
-			BudgetMin:    v.Job.BudgetMin,
-			BudgetMax:    v.Job.BudgetMax,
+			EstimatedPrice: v.Job.GetEstimatedPrice(),
+			AcceptedPrice:  v.Job.GetAcceptedPrice(),
 			Currency:     v.Job.Currency,
 			JobStatus:    v.Job.JobStatus,
 			BidCount:     v.Job.BidCount,

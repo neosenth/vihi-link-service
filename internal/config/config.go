@@ -17,7 +17,7 @@ type Config struct {
 	Service      ServiceConfig
 	Database     DatabaseConfig
 	Redis        RedisConfig
-	Kafka        KafkaConfig
+	NATS         NATSConfig
 	Dependencies DependenciesConfig
 	Share        ShareConfig
 	AppLinks     AppLinksConfig
@@ -63,10 +63,11 @@ type RedisConfig struct {
 	KeyPrefix        string
 }
 
-type KafkaConfig struct {
-	Brokers       []string
-	ConsumerGroup string
-	TopicEvents   string
+type NATSConfig struct {
+	Servers       []string
+	AuthToken     string
+	Durable       string
+	SubjectEvents   string
 }
 
 type DependenciesConfig struct {
@@ -145,10 +146,11 @@ func Load() (*Config, error) {
 			MinIdleConns:     getEnvInt("REDIS_MIN_IDLE_CONNS", 2),
 			KeyPrefix:        getEnv("REDIS_KEY_PREFIX", "share-link"),
 		},
-		Kafka: KafkaConfig{
-			Brokers:       getEnvSlice("KAFKA_BROKERS", []string{}),
-			ConsumerGroup: getEnv("KAFKA_CONSUMER_GROUP", "share-link-service"),
-			TopicEvents:   getEnv("KAFKA_TOPIC_EVENTS", "vihi.share.events.v1"),
+		NATS: NATSConfig{
+			Servers:       getEnvSlice("NATS_SERVERS", []string{}),
+			AuthToken:     getEnv("NATS_AUTH_TOKEN", ""),
+			Durable:       getEnv("NATS_DURABLE", "share-link-service"),
+			SubjectEvents:   getEnv("NATS_SUBJECT_EVENTS", "vihi.share.events.v1"),
 		},
 		Dependencies: DependenciesConfig{
 			FeedServiceURL:              getEnv("FEED_SERVICE_URL", "http://localhost:8080"),
