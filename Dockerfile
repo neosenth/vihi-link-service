@@ -1,5 +1,5 @@
 # Build stage
-FROM cr.xsenth.com/library/golang:1.25.6-alpine3.23 AS builder
+FROM golang:1.25.6-alpine3.23 AS builder
 
 # Install build dependencies
 RUN apk add --no-cache \
@@ -27,10 +27,10 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
     ./cmd/server
 
 # Migrate stage - get golang-migrate binary
-FROM cr.xsenth.com/library/migrate/migrate:v4.19.1 AS migrate
+FROM migrate/migrate:v4.19.1 AS migrate
 
 # Runtime stage
-FROM cr.xsenth.com/library/alpine:3.23
+FROM alpine:3.23
 
 # Install runtime dependencies
 RUN apk add --no-cache \

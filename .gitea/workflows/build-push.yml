@@ -1,9 +1,9 @@
 name: Build and Push
 
 env:
-  DOCKER_REGISTRY: cr.xsenth.com
-  DOCKER_IMAGE: cr.xsenth.com/neosenth/vihi-share-link-service
-  DOCKER_CACHE: cr.xsenth.com/neosenth/cache:vihi-share-link-service
+  DOCKER_REGISTRY: docker.io
+  DOCKER_IMAGE: neosenth/vihi-share-link-service
+  DOCKER_CACHE: neosenth/cache:vihi-share-link-service
   BUILDX_CACHE_DIR: /cache/buildx/shared
   BUILDX_CACHE_LOCK: /cache/buildx/shared.lock
   BUILDX_CACHE_LOCK_TIMEOUT: "180"
