@@ -46,9 +46,7 @@ type FeedVideo struct {
 	Creator       *CreatorSummary `json:"creator"`
 	HlsURL        string          `json:"hls_url"`
 	ThumbnailURL  string          `json:"thumbnail_url"`
-	VttURL        string          `json:"vtt_url"`
 	Caption       string          `json:"caption"`
-	PreviewURL    string          `json:"preview_url"`
 	ViewCount     int64           `json:"view_count"`
 	LikeCount     int64           `json:"like_count"`
 	CommentCount  int64           `json:"comment_count"`
@@ -115,9 +113,7 @@ func (c *Client) GetFeedVideoByVideoID(ctx context.Context, videoID string) (*Fe
 		CreatorID:     v.CreatorId,
 		HlsURL:        v.GetHlsUrl(),
 		ThumbnailURL:  v.GetThumbnailUrl(),
-		VttURL:        v.GetVttUrl(),
 		Caption:       v.GetCaption(),
-		PreviewURL:    v.GetPreviewUrl(),
 		ViewCount:     v.ViewCount,
 		LikeCount:     v.LikeCount,
 		CommentCount:  v.CommentCount,
