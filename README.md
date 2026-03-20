@@ -13,12 +13,12 @@ HTTP service for short share links, click stats, and web preview at the share do
   - Body: `{"video_id": "uuid", "created_by_user_id": "uuid" (optional)}`
   - Response: `{"short_code": "abc12xyz", "short_url": "https://vihi.neosenth.com/s/abc12xyz"}`
 - **GET /health** – 200 OK (liveness/readiness).
-- **GET /.well-known/assetlinks.json** – Android App Links verification (JSON; empty array if not configured).
+- **GET /.well-known/assetlinks.json** – Android App Links verification (served from `public/well-known/assetlinks.json`; falls back to config if file missing).
 - **GET /.well-known/apple-app-site-association** – iOS App Links verification (JSON; empty details if not configured).
 
 ## Config
 
-- Service: `SERVICE_NAME`, `SERVICE_HOST` (default `0.0.0.0`), `SERVICE_PORT` (default `8010`), `ENVIRONMENT`, `LOG_LEVEL`.
+- Service: `SERVICE_NAME`, `SERVICE_HOST` (default `0.0.0.0`), `SERVICE_PORT` (default `8010`), `LOG_LEVEL`.
 - HTTP server: `SERVICE_READ_TIMEOUT`, `SERVICE_WRITE_TIMEOUT`, `SERVICE_IDLE_TIMEOUT`, `SERVICE_READ_HEADER_TIMEOUT`, `SERVICE_MAX_HEADER_BYTES`.
 - Share behavior: `SHARE_BASE_URL`, `SHARE_HOMEPAGE_REDIRECT_URL`, `SHARE_SHORT_CODE_LEN`, `SHARE_RATE_LIMIT_CREATE_PER_MIN`, `SHARE_RATE_LIMIT_REDIRECT_PER_MIN`, `SHARE_RATE_LIMIT_PREVIEW_PER_MIN`, `SHARE_MAX_CREATE_BODY_BYTES`, `SHARE_VALIDATE_VIDEO_TIMEOUT`.
 - Preview cache windows: `SHARE_PREVIEW_CACHE_TTL` and `SHARE_PREVIEW_CACHE_STALE_TTL`.
@@ -34,9 +34,10 @@ Run migrations before first start (e.g. `migrations/000001_initial_schema.up.sql
 
 ## Deploy
 
-- Build image and push to your registry (e.g. `vihi-share-link-service:v0.0.1`).
-- Ensure ExternalSecret store has `vihi-share-link-service-secrets-source` with `db.user` and `db.password`.
-- Route `vihi.neosenth.com` to this service through Envoy Gateway HTTPRoute. Keep GET routes public and protect POST `/api/short-links` with gateway auth policy plus service-side bearer validation.
+- Build image and push to your registry (e.g. `vihi-share-link-service:v0.0.x`).
+- Ensure ExternalSecret store has `vihi-share-link-service-secrets-source` with `DB_USER` and `DB_PASSWORD`.
+- Optional App Links: `APPLINKS_ANDROID_PACKAGE_NAME`, `APPLINKS_ANDROID_SHA256_FINGERPRINTS`, `APPLINKS_APPLE_TEAM_ID`, `APPLINKS_APPLE_BUNDLE_ID` (for config fallback when `public/well-known/assetlinks.json` is missing).
+- Route share domain(s) to this service via Envoy Gateway HTTPRoute. Keep GET routes public; protect POST `/api/short-links` with gateway auth plus bearer validation.
 
 ## Flutter
 

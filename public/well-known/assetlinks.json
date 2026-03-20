@@ -1,0 +1,16 @@
+[
+    {
+      "relation": [
+        "delegate_permission/common.handle_all_urls",
+        "delegate_permission/common.get_login_creds"
+      ],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.neosenth.vihi",
+        "sha256_cert_fingerprints": [
+          "68:99:E8:7F:F9:A4:31:F7:DA:65:DA:9F:8A:5D:CA:51:7B:10:A2:DB:76:CE:58:2C:0E:84:A0:BF:27:98:01:56",
+          "2C:BA:0F:51:7C:AB:30:87:B5:02:A7:FB:7F:35:38:76:AA:78:26:07:1E:74:85:10:3B:6D:D4:44:23:EB:D0:D1"
+        ]
+      }
+    }
+  ]

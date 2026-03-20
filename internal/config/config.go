@@ -27,9 +27,7 @@ type ServiceConfig struct {
 	Name              string
 	Host              string
 	Port              int
-	Environment       string
 	LogLevel          string
-	EnableReflection  bool
 	ReadTimeout       time.Duration
 	WriteTimeout      time.Duration
 	IdleTimeout       time.Duration
@@ -113,9 +111,7 @@ func Load() (*Config, error) {
 			Name:              getEnv("SERVICE_NAME", "vihi-share-link-service"),
 			Host:              getEnv("SERVICE_HOST", "0.0.0.0"),
 			Port:              getEnvInt("SERVICE_PORT", 8010),
-			Environment:       getEnv("ENVIRONMENT", "development"),
 			LogLevel:          getEnv("LOG_LEVEL", "info"),
-			EnableReflection:  getEnvBool("ENABLE_REFLECTION", false),
 			ReadTimeout:       getEnvDuration("SERVICE_READ_TIMEOUT", 10*time.Second),
 			WriteTimeout:      getEnvDuration("SERVICE_WRITE_TIMEOUT", 15*time.Second),
 			IdleTimeout:       getEnvDuration("SERVICE_IDLE_TIMEOUT", 60*time.Second),

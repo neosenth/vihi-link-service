@@ -737,6 +737,18 @@ type assetLinksEntry struct {
 }
 
 func (h *Handler) serveAssetLinks(w http.ResponseWriter) {
+	// Prefer static file when present; fall back to config-based generation
+	p, err := h.publicFilePath(filepath.Join("well-known", "assetlinks.json"))
+	if err == nil {
+		if data, readErr := os.ReadFile(p); readErr == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "public, max-age=3600")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(data)
+			return
+		}
+	}
+	// Fallback: build from config
 	w.Header().Set("Content-Type", "application/json")
 	var payload []assetLinksEntry
 	if h.cfg.AppLinks.AndroidPackageName != "" && len(h.cfg.AppLinks.AndroidSHA256Fingerprints) > 0 {
