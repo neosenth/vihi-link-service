@@ -200,7 +200,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.homepageRedirect(w, r)
 			return
 		}
-		if parts[0] == "well-known" && len(parts) == 2 {
+		// .well-known paths: segment can be ".well-known" or "well-known" depending on normalization
+		wellKnown := parts[0] == "well-known" || parts[0] == ".well-known"
+		if wellKnown && len(parts) == 2 {
 			if parts[1] == "assetlinks.json" {
 				h.serveAssetLinks(w)
 				return
