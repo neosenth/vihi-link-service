@@ -10,12 +10,8 @@ env:
 
 on:
   push:
-    branches:
-      - main
-      - develop
     tags:
       - 'v*.*.*'
-  workflow_dispatch:
 
 jobs:
   build-and-push:
@@ -32,7 +28,7 @@ jobs:
       - name: Configure variables
         id: conf
         run: |
-          echo "branch=$(echo ${GITHUB_REF#refs/heads/})" >> $GITHUB_OUTPUT
+          echo "branch=$(echo ${GITHUB_REF#refs/*/})" >> $GITHUB_OUTPUT
           echo "sha_short=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
 
       - name: Set job outputs
