@@ -58,7 +58,7 @@ func main() {
 	}
 	publisher := events.NewPublisher(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectEvents)
 	defer publisher.Close()
-	invalidations := events.NewInvalidationConsumer(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectEvents, cfg.NATS.Durable, cache)
+	invalidations := events.NewInvalidationConsumer(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectContentEvents, cfg.NATS.Durable, cache)
 	invalidations.Start()
 	defer invalidations.Stop()
 	metricsCollector := metrics.New()

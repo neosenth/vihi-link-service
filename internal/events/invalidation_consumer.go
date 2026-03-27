@@ -19,6 +19,11 @@ type InvalidationConsumer struct {
 	stopCh chan struct{}
 }
 
+type cloudEventEnvelope struct {
+	Type string          `json:"type"`
+	Data json.RawMessage `json:"data"`
+}
+
 func NewInvalidationConsumer(servers []string, authToken, subjectEvents, durableName string, cache *previewcache.Cache) *InvalidationConsumer {
 	if len(servers) == 0 || subjectEvents == "" || durableName == "" || cache == nil || !cache.Enabled() {
 		return &InvalidationConsumer{}
@@ -42,7 +47,7 @@ func NewInvalidationConsumer(servers []string, authToken, subjectEvents, durable
 	sub, err := js.PullSubscribe(
 		subjectEvents,
 		durable,
-		nats.BindStream("JOB_SHARE_EVENTS"),
+		nats.BindStream(streamForSubject(subjectEvents)),
 		nats.ManualAck(),
 		nats.AckExplicit(),
 		nats.AckWait(30*time.Second),
@@ -98,13 +103,9 @@ func (c *InvalidationConsumer) loop() {
 			continue
 		}
 		for _, msg := range msgs {
-			var payload struct {
-				Type      string `json:"type"`
-				ContentID string `json:"content_id"`
-			}
-			if err := json.Unmarshal(msg.Data, &payload); err == nil && payload.ContentID != "" && payload.Type == "feed.content.updated" {
-				if invErr := c.cache.Invalidate(context.Background(), payload.ContentID); invErr != nil {
-					slog.Warn("preview cache invalidate failed", "error", invErr, "content_id", payload.ContentID)
+			if contentID, ok := parseInvalidationContentID(msg.Data); ok {
+				if invErr := c.cache.Invalidate(context.Background(), contentID); invErr != nil {
+					slog.Warn("preview cache invalidate failed", "error", invErr, "content_id", contentID)
 				}
 			}
 			if err := msg.Ack(); err != nil {
@@ -116,6 +117,8 @@ func (c *InvalidationConsumer) loop() {
 
 func deriveDurableName(base, subject string) string {
 	switch subject {
+	case "vihi.content.events.v1":
+		return base + "-content"
 	case "vihi.user.events.v1":
 		return base + "-user"
 	case "vihi.chat.events.v1":
@@ -124,5 +127,38 @@ func deriveDurableName(base, subject string) string {
 		return base + "-job"
 	default:
 		return base
+	}
+}
+
+func streamForSubject(subject string) string {
+	switch subject {
+	case "vihi.content.events.v1":
+		return "CONTENT_EVENTS"
+	case "vihi.share.events.v1", "vihi.job.events.v1":
+		return "JOB_SHARE_EVENTS"
+	default:
+		return "CONTENT_EVENTS"
+	}
+}
+
+func parseInvalidationContentID(data []byte) (string, bool) {
+	var ce cloudEventEnvelope
+	if err := json.Unmarshal(data, &ce); err == nil && strings.HasPrefix(strings.TrimSpace(ce.Type), "content.") {
+		var payload struct {
+			ContentID string `json:"content_id"`
+		}
+		if err := json.Unmarshal(ce.Data, &payload); err == nil && payload.ContentID != "" {
+			return payload.ContentID, shouldInvalidateContentEvent(ce.Type)
+		}
+	}
+	return "", false
+}
+
+func shouldInvalidateContentEvent(eventType string) bool {
+	switch strings.TrimSpace(eventType) {
+	case "content.updated", "content.published", "content.archived", "content.tombstoned", "content.hero_media_changed", "content.job_extension_updated":
+		return true
+	default:
+		return false
 	}
 }

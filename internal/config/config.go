@@ -62,10 +62,11 @@ type RedisConfig struct {
 }
 
 type NATSConfig struct {
-	Servers       []string
-	AuthToken     string
-	Durable       string
-	SubjectEvents string
+	Servers              []string
+	AuthToken            string
+	Durable              string
+	SubjectEvents        string
+	SubjectContentEvents string
 }
 
 type DependenciesConfig struct {
@@ -143,10 +144,11 @@ func Load() (*Config, error) {
 			KeyPrefix:        getEnv("REDIS_KEY_PREFIX", "share-link"),
 		},
 		NATS: NATSConfig{
-			Servers:       getEnvSlice("NATS_SERVERS", []string{}),
-			AuthToken:     getEnv("NATS_AUTH_TOKEN", ""),
-			Durable:       getEnv("NATS_DURABLE", "share-link-service"),
-			SubjectEvents: getEnv("NATS_SUBJECT_EVENTS", "vihi.share.events.v1"),
+			Servers:              getEnvSlice("NATS_SERVERS", []string{}),
+			AuthToken:            getEnv("NATS_AUTH_TOKEN", ""),
+			Durable:              getEnv("NATS_DURABLE", "share-link-service"),
+			SubjectEvents:        getEnv("NATS_SUBJECT_EVENTS", "vihi.share.events.v1"),
+			SubjectContentEvents: getEnv("NATS_SUBJECT_CONTENT_EVENTS", "vihi.content.events.v1"),
 		},
 		Dependencies: DependenciesConfig{
 			FeedServiceURL:              getEnv("FEED_SERVICE_URL", "http://localhost:8080"),
