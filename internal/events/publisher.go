@@ -57,27 +57,27 @@ func (p *Publisher) Close() error {
 	return nil
 }
 
-func (p *Publisher) PublishShareClicked(ctx context.Context, videoID, code string) error {
+func (p *Publisher) PublishShareClicked(ctx context.Context, contentID, code string) error {
 	if !p.Enabled() {
 		return nil
 	}
 	return p.publish(ctx, map[string]interface{}{
-		"type":      "share.link.clicked",
-		"video_id":  videoID,
-		"code":      code,
-		"timestamp": time.Now().Unix(),
+		"type":       "share.link.clicked",
+		"content_id": contentID,
+		"code":       code,
+		"timestamp":  time.Now().Unix(),
 	})
 }
 
-func (p *Publisher) PublishShareCreated(ctx context.Context, videoID, code string) error {
+func (p *Publisher) PublishShareCreated(ctx context.Context, contentID, code string) error {
 	if !p.Enabled() {
 		return nil
 	}
 	return p.publish(ctx, map[string]interface{}{
-		"type":      "share.link.created",
-		"video_id":  videoID,
-		"code":      code,
-		"timestamp": time.Now().Unix(),
+		"type":       "share.link.created",
+		"content_id": contentID,
+		"code":       code,
+		"timestamp":  time.Now().Unix(),
 	})
 }
 

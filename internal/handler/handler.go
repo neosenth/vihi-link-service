@@ -159,7 +159,7 @@ func New(cfg *config.Config, repo *repository.Repository, feedClient *feedclient
 
 // CreateShortLinkRequest is the JSON body for POST /api/short-links.
 type CreateShortLinkRequest struct {
-	VideoID         string  `json:"video_id"`
+	ContentID       string  `json:"content_id"`
 	CreatedByUserID *string `json:"created_by_user_id,omitempty"`
 }
 
@@ -225,7 +225,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "too many requests", http.StatusTooManyRequests)
 				return
 			}
-			h.serveVideoPreview(w, r, parts[1])
+			h.serveContentPreview(w, r, parts[1])
 			return
 		}
 	case http.MethodPost:
@@ -264,16 +264,16 @@ func (h *Handler) createShortLink(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
 		return
 	}
-	videoID, err := uuid.Parse(strings.TrimSpace(req.VideoID))
+	contentID, err := uuid.Parse(strings.TrimSpace(req.ContentID))
 	if err != nil {
-		http.Error(w, "invalid video_id", http.StatusBadRequest)
+		http.Error(w, "invalid content_id", http.StatusBadRequest)
 		return
 	}
 
-	// Validate video is shareable via feed share-preview aggregation.
-	if err := h.validateVideoShareable(r.Context(), videoID); err != nil {
-		slog.Debug("create short link: video not public or not found", "video_id", videoID, "error", err)
-		http.Error(w, "video not found or not public", http.StatusBadRequest)
+	// Validate content is shareable via feed share-preview aggregation.
+	if err := h.validateContentShareable(r.Context(), contentID); err != nil {
+		slog.Debug("create short link: content not public or not found", "content_id", contentID, "error", err)
+		http.Error(w, "content not found or not public", http.StatusBadRequest)
 		return
 	}
 
@@ -304,12 +304,12 @@ func (h *Handler) createShortLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	link, err := h.repo.Create(r.Context(), videoID, code, createdBy)
+	link, err := h.repo.Create(r.Context(), contentID, code, createdBy)
 	if err != nil {
 		if isUniqueViolation(err) {
 			// Retry once with new code (collision)
 			code, _ = codegen.GenerateShortCode(h.cfg.Share.ShortCodeLen)
-			link, err = h.repo.Create(r.Context(), videoID, code, createdBy)
+			link, err = h.repo.Create(r.Context(), contentID, code, createdBy)
 		}
 		if err != nil {
 			if h.metrics != nil {
@@ -327,7 +327,7 @@ func (h *Handler) createShortLink(w http.ResponseWriter, r *http.Request) {
 		ShortURL:  base + "/s/" + link.Code,
 	}
 	if h.publisher != nil {
-		if err := h.publisher.PublishShareCreated(r.Context(), link.VideoID.String(), link.Code); err != nil {
+		if err := h.publisher.PublishShareCreated(r.Context(), link.ContentID.String(), link.Code); err != nil {
 			slog.Warn("publish share created failed", "error", err)
 		}
 	}
@@ -374,29 +374,29 @@ func (h *Handler) redirect(w http.ResponseWriter, r *http.Request, code string) 
 		}
 	}(link.ID, referrer, uaHash, region)
 	if h.publisher != nil {
-		if err := h.publisher.PublishShareClicked(r.Context(), link.VideoID.String(), link.Code); err != nil {
+		if err := h.publisher.PublishShareClicked(r.Context(), link.ContentID.String(), link.Code); err != nil {
 			slog.Warn("publish share clicked failed", "error", err)
 		}
 	}
 
-	redirectURL := strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/v/" + link.VideoID.String()
+	redirectURL := strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/v/" + link.ContentID.String()
 	w.Header().Set("Location", redirectURL)
 	w.WriteHeader(http.StatusFound)
 }
 
-// validateVideoShareable returns nil if feed share preview exists for the video.
-func (h *Handler) validateVideoShareable(ctx context.Context, videoID uuid.UUID) error {
+// validateContentShareable returns nil if feed share preview exists for the content item.
+func (h *Handler) validateContentShareable(ctx context.Context, contentID uuid.UUID) error {
 	if h.feedClient == nil {
 		return errors.New("feed client unavailable")
 	}
-	validateCtx, cancel := context.WithTimeout(ctx, h.cfg.Share.ValidateVideoTimeout)
+	validateCtx, cancel := context.WithTimeout(ctx, h.cfg.Share.ValidateContentTimeout)
 	defer cancel()
-	preview, err := h.feedClient.GetSharePreviewWithRetry(validateCtx, videoID.String(), 2)
+	preview, err := h.feedClient.GetSharePreviewWithRetry(validateCtx, contentID.String(), 2)
 	if err != nil {
 		return err
 	}
 	if preview == nil {
-		return errors.New("video not found or not shareable")
+		return errors.New("content not found or not shareable")
 	}
 	return nil
 }
@@ -413,22 +413,22 @@ func (h *Handler) homepageRedirect(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusFound)
 }
 
-func (h *Handler) serveVideoPreview(w http.ResponseWriter, r *http.Request, videoIDStr string) {
-	videoID, err := uuid.Parse(strings.TrimSpace(videoIDStr))
+func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, contentIDStr string) {
+	contentID, err := uuid.Parse(strings.TrimSpace(contentIDStr))
 	if err != nil {
-		http.Error(w, "invalid video id", http.StatusBadRequest)
+		http.Error(w, "invalid content id", http.StatusBadRequest)
 		return
 	}
 	if h.feedClient == nil {
-		slog.Warn("serveVideoPreview: feed client not configured")
+		slog.Warn("serveContentPreview: feed client not configured")
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.cfg.Dependencies.FeedServiceTimeout)
 	defer cancel()
-	var preview *feedclient.FeedVideo
+	var preview *feedclient.FeedItem
 	if h.cache != nil {
-		if cached, stale, found, cacheErr := h.cache.Get(ctx, videoID.String()); cacheErr == nil && found && !stale {
+		if cached, stale, found, cacheErr := h.cache.Get(ctx, contentID.String()); cacheErr == nil && found && !stale {
 			preview = cached
 			if h.metrics != nil {
 				h.metrics.IncCacheHit()
@@ -443,11 +443,11 @@ func (h *Handler) serveVideoPreview(w http.ResponseWriter, r *http.Request, vide
 		if h.metrics != nil {
 			h.metrics.IncCacheMiss()
 		}
-		p, err := h.feedClient.GetSharePreviewWithRetry(ctx, videoID.String(), 2)
+		p, err := h.feedClient.GetSharePreviewWithRetry(ctx, contentID.String(), 2)
 		if err != nil {
 			// Stale fallback when upstream fails.
 			if h.cache != nil {
-				if cached, stale, found, cacheErr := h.cache.Get(ctx, videoID.String()); cacheErr == nil && found && stale {
+				if cached, stale, found, cacheErr := h.cache.Get(ctx, contentID.String()); cacheErr == nil && found && stale {
 					preview = cached
 					if h.metrics != nil {
 						h.metrics.IncFeedFallbackServed()
@@ -458,14 +458,14 @@ func (h *Handler) serveVideoPreview(w http.ResponseWriter, r *http.Request, vide
 				if h.metrics != nil {
 					h.metrics.IncErrors()
 				}
-				slog.Error("share-preview request failed", "error", err, "video_id", videoID)
+				slog.Error("share-preview request failed", "error", err, "content_id", contentID)
 				http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 				return
 			}
 		} else {
 			preview = p
 			if preview != nil && h.cache != nil {
-				if cacheErr := h.cache.Set(ctx, videoID.String(), preview); cacheErr != nil {
+				if cacheErr := h.cache.Set(ctx, contentID.String(), preview); cacheErr != nil {
 					slog.Warn("preview cache set failed", "error", cacheErr)
 				}
 			}
@@ -475,9 +475,9 @@ func (h *Handler) serveVideoPreview(w http.ResponseWriter, r *http.Request, vide
 		http.NotFound(w, r)
 		return
 	}
-	webURL := h.buildWebPreviewURL(videoID)
-	deepLink := h.buildOpenAppDeepLink(videoID)
-	storeFallbackURL := h.buildStoreFallbackURL(videoID, r.UserAgent())
+	webURL := h.buildWebPreviewURL(contentID)
+	deepLink := h.buildOpenAppDeepLink(contentID)
+	storeFallbackURL := h.buildStoreFallbackURL(contentID, r.UserAgent())
 	title := "ViHi"
 	if preview.Creator != nil && preview.Creator.Username != "" {
 		title = "ViHi – " + html.EscapeString(preview.Creator.Username)
@@ -679,19 +679,19 @@ func formatJobPrice(estimated, accepted int64, currency string) string {
 	return fmt.Sprintf("%s %d", c, estimated)
 }
 
-func (h *Handler) buildWebPreviewURL(videoID uuid.UUID) string {
-	return strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/v/" + videoID.String()
+func (h *Handler) buildWebPreviewURL(contentID uuid.UUID) string {
+	return strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/v/" + contentID.String()
 }
 
-func (h *Handler) buildOpenAppDeepLink(videoID uuid.UUID) string {
+func (h *Handler) buildOpenAppDeepLink(contentID uuid.UUID) string {
 	tmpl := strings.TrimSpace(h.cfg.AppLinks.OpenAppDeepLinkTemplate)
 	if tmpl == "" {
-		tmpl = "vihi://video/%s"
+		tmpl = "vihi://vihi.neosenth.com/v/%s"
 	}
 	if strings.Contains(tmpl, "%s") {
-		return fmt.Sprintf(tmpl, videoID.String())
+		return fmt.Sprintf(tmpl, contentID.String())
 	}
-	return strings.TrimSuffix(tmpl, "/") + "/" + videoID.String()
+	return strings.TrimSuffix(tmpl, "/") + "/" + contentID.String()
 }
 
 func isIOSUserAgent(ua string) bool {
@@ -713,7 +713,7 @@ func (h *Handler) resolveAndroidPlayStoreURL() string {
 	return ""
 }
 
-func (h *Handler) buildStoreFallbackURL(videoID uuid.UUID, ua string) string {
+func (h *Handler) buildStoreFallbackURL(contentID uuid.UUID, ua string) string {
 	if isIOSUserAgent(ua) {
 		if appStore := strings.TrimSpace(h.cfg.AppLinks.AppleAppStoreURL); appStore != "" {
 			return appStore
@@ -724,7 +724,7 @@ func (h *Handler) buildStoreFallbackURL(videoID uuid.UUID, ua string) string {
 			return playStore
 		}
 	}
-	return h.buildWebPreviewURL(videoID)
+	return h.buildWebPreviewURL(contentID)
 }
 
 // Android App Links: https://developer.android.com/training/app-links/verify-android-applinks

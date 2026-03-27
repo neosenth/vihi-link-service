@@ -25,35 +25,35 @@ type CreatorSummary struct {
 }
 
 type JobSummary struct {
-	JobID        string   `json:"job_id"`
-	Title        string   `json:"title"`
-	Tags         []string `json:"tags"`
-	EstimatedPrice int64  `json:"estimated_price"`
-	AcceptedPrice  int64  `json:"accepted_price"`
-	Currency     string   `json:"currency"`
-	JobStatus    string   `json:"job_status"`
-	BidCount     int32    `json:"bid_count"`
-	JobType      string   `json:"job_type"`
-	LocationName string   `json:"location_name"`
-	Deadline     int64    `json:"deadline"`
-	Urgency      string   `json:"urgency"`
+	JobID          string   `json:"job_id"`
+	Title          string   `json:"title"`
+	Tags           []string `json:"tags"`
+	EstimatedPrice int64    `json:"estimated_price"`
+	AcceptedPrice  int64    `json:"accepted_price"`
+	Currency       string   `json:"currency"`
+	JobStatus      string   `json:"job_status"`
+	BidCount       int32    `json:"bid_count"`
+	JobType        string   `json:"job_type"`
+	LocationName   string   `json:"location_name"`
+	Deadline       int64    `json:"deadline"`
+	Urgency        string   `json:"urgency"`
 }
 
-// FeedVideo represents canonical feed-video payload from feed-service ConnectRPC.
-type FeedVideo struct {
-	VideoID       string          `json:"video_id"`
-	CreatorID     string          `json:"creator_id"`
-	Creator       *CreatorSummary `json:"creator"`
-	HlsURL        string          `json:"hls_url"`
-	ThumbnailURL  string          `json:"thumbnail_url"`
-	Caption       string          `json:"caption"`
-	ViewCount     int64           `json:"view_count"`
-	LikeCount     int64           `json:"like_count"`
-	CommentCount  int64           `json:"comment_count"`
-	ShareCount    int64           `json:"share_count"`
-	BookmarkCount int64           `json:"bookmark_count"`
-	IsJob         bool            `json:"is_job"`
-	Job           *JobSummary     `json:"job"`
+// FeedItem represents canonical feed-item payload from feed-service ConnectRPC.
+type FeedItem struct {
+	HeroMediaAssetID string          `json:"hero_media_asset_id"`
+	ContentID        string          `json:"content_id"`
+	CreatorID        string          `json:"creator_id"`
+	Creator          *CreatorSummary `json:"creator"`
+	HlsURL           string          `json:"hls_url"`
+	ThumbnailURL     string          `json:"thumbnail_url"`
+	Caption          string          `json:"caption"`
+	ViewCount        int64           `json:"view_count"`
+	LikeCount        int64           `json:"like_count"`
+	CommentCount     int64           `json:"comment_count"`
+	ShareCount       int64           `json:"share_count"`
+	BookmarkCount    int64           `json:"bookmark_count"`
+	Job              *JobSummary     `json:"job"`
 }
 
 type Client struct {
@@ -87,39 +87,39 @@ func New(baseURL string, timeout time.Duration) *Client {
 	}
 }
 
-// GetFeedVideoByVideoID returns canonical feed-video payload for a video_id.
-func (c *Client) GetFeedVideoByVideoID(ctx context.Context, videoID string) (*FeedVideo, error) {
+// GetFeedItemByContentID returns canonical feed payload for a content_id.
+func (c *Client) GetFeedItemByContentID(ctx context.Context, contentID string) (*FeedItem, error) {
 	if err := c.checkCircuitOpen(); err != nil {
 		return nil, err
 	}
-	req := connect.NewRequest(&feedv1.GetFeedVideoByVideoIdRequest{VideoId: videoID})
+	req := connect.NewRequest(&feedv1.GetFeedItemByContentIdRequest{ContentId: contentID})
 	req.Header().Set("X-Service-Name", "share-link-service")
-	resp, err := c.client.GetFeedVideoByVideoId(ctx, req)
+	resp, err := c.client.GetFeedItemByContentId(ctx, req)
 	if err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
 			c.markSuccess()
 			return nil, nil
 		}
 		c.markFailure()
-		return nil, fmt.Errorf("feed GetFeedVideoByVideoID failed: %w", err)
+		return nil, fmt.Errorf("feed GetFeedItemByContentID failed: %w", err)
 	}
 	c.markSuccess()
-	if resp.Msg == nil || resp.Msg.Video == nil {
+	if resp.Msg == nil || resp.Msg.Item == nil {
 		return nil, nil
 	}
-	v := resp.Msg.Video
-	out := &FeedVideo{
-		VideoID:       v.VideoId,
-		CreatorID:     v.CreatorId,
-		HlsURL:        v.GetHlsUrl(),
-		ThumbnailURL:  v.GetThumbnailUrl(),
-		Caption:       v.GetCaption(),
-		ViewCount:     v.ViewCount,
-		LikeCount:     v.LikeCount,
-		CommentCount:  v.CommentCount,
-		ShareCount:    v.ShareCount,
-		BookmarkCount: v.BookmarkCount,
-		IsJob:         v.GetIsJob(),
+	v := resp.Msg.Item
+	out := &FeedItem{
+		HeroMediaAssetID: v.HeroMediaAssetId,
+		ContentID:        v.ContentId,
+		CreatorID:        v.CreatorId,
+		HlsURL:           v.GetHlsUrl(),
+		ThumbnailURL:     v.GetThumbnailUrl(),
+		Caption:          v.GetCaption(),
+		ViewCount:        v.ViewCount,
+		LikeCount:        v.LikeCount,
+		CommentCount:     v.CommentCount,
+		ShareCount:       v.ShareCount,
+		BookmarkCount:    v.BookmarkCount,
 	}
 	if v.Creator != nil {
 		out.Creator = &CreatorSummary{
@@ -132,18 +132,18 @@ func (c *Client) GetFeedVideoByVideoID(ctx context.Context, videoID string) (*Fe
 	}
 	if v.Job != nil {
 		out.Job = &JobSummary{
-			JobID:        v.Job.JobId,
-			Title:        v.Job.Title,
-			Tags:         v.Job.Tags,
+			JobID:          v.Job.JobId,
+			Title:          v.Job.Title,
+			Tags:           v.Job.Tags,
 			EstimatedPrice: v.Job.GetEstimatedPrice(),
 			AcceptedPrice:  v.Job.GetAcceptedPrice(),
-			Currency:     v.Job.Currency,
-			JobStatus:    v.Job.JobStatus,
-			BidCount:     v.Job.BidCount,
-			JobType:      v.Job.JobType,
-			LocationName: v.Job.LocationName,
-			Deadline:     v.Job.Deadline,
-			Urgency:      v.Job.Urgency,
+			Currency:       v.Job.Currency,
+			JobStatus:      v.Job.JobStatus,
+			BidCount:       v.Job.BidCount,
+			JobType:        v.Job.JobType,
+			LocationName:   v.Job.LocationName,
+			Deadline:       v.Job.Deadline,
+			Urgency:        v.Job.Urgency,
 		}
 	}
 	return out, nil
@@ -186,27 +186,27 @@ func (c *Client) markSuccess() {
 	c.circuitOpenUntil = time.Time{}
 }
 
-// GetSharePreview provides compatibility for existing callers by deriving from feed video payload.
-func (c *Client) GetSharePreview(ctx context.Context, videoID string) (*FeedVideo, error) {
-	video, err := c.GetFeedVideoByVideoID(ctx, videoID)
+// GetSharePreview retrieves the canonical feed projection for a shareable content item.
+func (c *Client) GetSharePreview(ctx context.Context, contentID string) (*FeedItem, error) {
+	item, err := c.GetFeedItemByContentID(ctx, contentID)
 	if err != nil {
 		return nil, err
 	}
-	if video == nil {
+	if item == nil {
 		return nil, nil
 	}
-	return video, nil
+	return item, nil
 }
 
-func (c *Client) GetSharePreviewWithRetry(ctx context.Context, videoID string, maxAttempts int) (*FeedVideo, error) {
+func (c *Client) GetSharePreviewWithRetry(ctx context.Context, contentID string, maxAttempts int) (*FeedItem, error) {
 	if maxAttempts < 1 {
 		maxAttempts = 1
 	}
 	var lastErr error
 	for i := 0; i < maxAttempts; i++ {
-		video, err := c.GetFeedVideoByVideoID(ctx, videoID)
+		item, err := c.GetFeedItemByContentID(ctx, contentID)
 		if err == nil {
-			return video, nil
+			return item, nil
 		}
 		lastErr = err
 		if i < maxAttempts-1 {

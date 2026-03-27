@@ -1,16 +1,16 @@
 # vihi-share-link-service
 
-HTTP service for short share links, click stats, and web preview at the share domain (vihi.neosenth.com). Used by the video sharing feature (Phases 4–5).
+HTTP service for short share links, click stats, and web preview at the share domain (vihi.neosenth.com). Used by the content sharing feature.
 
 ## API
 
 - **GET /** – 302 redirect to `SHARE_HOMEPAGE_REDIRECT_URL` (e.g. https://neosenth.com).
-- **GET /v/:videoId** – Fetches share-preview from feed-service and serves HTML (thumbnail, caption, creator/stats, and job metadata when available, plus “Open in ViHi” App Link). For web/social preview when opening a share link in a browser.
+- **GET /v/:contentId** – Fetches share-preview from feed-service and serves HTML (thumbnail, caption, creator/stats, and job metadata when available, plus “Open in ViHi” App Link). For web/social preview when opening a share link in a browser.
 - **GET /favicon.ico** – Serves the preview favicon from `public/favicon.ico`.
 - **GET /public/:asset** – Serves whitelisted preview assets (e.g. logo overlays).
-- **GET /s/:code** – 302 redirect to `{SHARE_BASE_URL}/v/{videoId}` and records a click (referrer, user_agent hash).
+- **GET /s/:code** – 302 redirect to `{SHARE_BASE_URL}/v/{contentId}` and records a click (referrer, user_agent hash).
 - **POST /api/short-links** (JSON, authenticated by Bearer token when `SHARE_CREATE_AUTH_ENABLED=true`)
-  - Body: `{"video_id": "uuid", "created_by_user_id": "uuid" (optional)}`
+  - Body: `{"content_id": "uuid", "created_by_user_id": "uuid" (optional)}`
   - Response: `{"short_code": "abc12xyz", "short_url": "https://vihi.neosenth.com/s/abc12xyz"}`
 - **GET /health** – 200 OK (liveness/readiness).
 - **GET /.well-known/assetlinks.json** – Android App Links verification (served from `public/well-known/assetlinks.json`; falls back to config if file missing).
@@ -20,7 +20,7 @@ HTTP service for short share links, click stats, and web preview at the share do
 
 - Service: `SERVICE_NAME`, `SERVICE_HOST` (default `0.0.0.0`), `SERVICE_PORT` (default `8010`), `LOG_LEVEL`.
 - HTTP server: `SERVICE_READ_TIMEOUT`, `SERVICE_WRITE_TIMEOUT`, `SERVICE_IDLE_TIMEOUT`, `SERVICE_READ_HEADER_TIMEOUT`, `SERVICE_MAX_HEADER_BYTES`.
-- Share behavior: `SHARE_BASE_URL`, `SHARE_HOMEPAGE_REDIRECT_URL`, `SHARE_SHORT_CODE_LEN`, `SHARE_RATE_LIMIT_CREATE_PER_MIN`, `SHARE_RATE_LIMIT_REDIRECT_PER_MIN`, `SHARE_RATE_LIMIT_PREVIEW_PER_MIN`, `SHARE_MAX_CREATE_BODY_BYTES`, `SHARE_VALIDATE_VIDEO_TIMEOUT`.
+- Share behavior: `SHARE_BASE_URL`, `SHARE_HOMEPAGE_REDIRECT_URL`, `SHARE_SHORT_CODE_LEN`, `SHARE_RATE_LIMIT_CREATE_PER_MIN`, `SHARE_RATE_LIMIT_REDIRECT_PER_MIN`, `SHARE_RATE_LIMIT_PREVIEW_PER_MIN`, `SHARE_MAX_CREATE_BODY_BYTES`, `SHARE_VALIDATE_CONTENT_TIMEOUT`.
 - Preview cache windows: `SHARE_PREVIEW_CACHE_TTL` and `SHARE_PREVIEW_CACHE_STALE_TTL`.
 - Dependencies: `FEED_SERVICE_URL`, `FEED_SERVICE_TIMEOUT`, `FEED_SERVICE_CB_FAILURE_THRESHOLD`, `FEED_SERVICE_CB_COOLDOWN`, `USER_SERVICE_URL`, `USER_SERVICE_TIMEOUT`, `SHARE_CREATE_AUTH_ENABLED`.
 - Database: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSLMODE`, `DB_MAX_OPEN_CONNS`, `DB_MAX_IDLE_CONNS`, `DB_CONN_MAX_LIFETIME`, `DB_CONN_MAX_IDLE_TIME`.

@@ -65,7 +65,7 @@ type NATSConfig struct {
 	Servers       []string
 	AuthToken     string
 	Durable       string
-	SubjectEvents   string
+	SubjectEvents string
 }
 
 type DependenciesConfig struct {
@@ -86,7 +86,7 @@ type ShareConfig struct {
 	RateLimitRedirectPerMin int
 	RateLimitPreviewPerMin  int
 	MaxCreateBodyBytes      int64
-	ValidateVideoTimeout    time.Duration
+	ValidateContentTimeout  time.Duration
 	PreviewCacheTTL         time.Duration
 	PreviewCacheStaleTTL    time.Duration
 }
@@ -146,7 +146,7 @@ func Load() (*Config, error) {
 			Servers:       getEnvSlice("NATS_SERVERS", []string{}),
 			AuthToken:     getEnv("NATS_AUTH_TOKEN", ""),
 			Durable:       getEnv("NATS_DURABLE", "share-link-service"),
-			SubjectEvents:   getEnv("NATS_SUBJECT_EVENTS", "vihi.share.events.v1"),
+			SubjectEvents: getEnv("NATS_SUBJECT_EVENTS", "vihi.share.events.v1"),
 		},
 		Dependencies: DependenciesConfig{
 			FeedServiceURL:              getEnv("FEED_SERVICE_URL", "http://localhost:8080"),
@@ -165,7 +165,7 @@ func Load() (*Config, error) {
 			RateLimitRedirectPerMin: getEnvInt("SHARE_RATE_LIMIT_REDIRECT_PER_MIN", 60),
 			RateLimitPreviewPerMin:  getEnvInt("SHARE_RATE_LIMIT_PREVIEW_PER_MIN", 30),
 			MaxCreateBodyBytes:      getEnvInt64("SHARE_MAX_CREATE_BODY_BYTES", 1048576),
-			ValidateVideoTimeout:    getEnvDuration("SHARE_VALIDATE_VIDEO_TIMEOUT", 8*time.Second),
+			ValidateContentTimeout:  getEnvDuration("SHARE_VALIDATE_CONTENT_TIMEOUT", 8*time.Second),
 			PreviewCacheTTL:         getEnvDuration("SHARE_PREVIEW_CACHE_TTL", 5*time.Minute),
 			PreviewCacheStaleTTL:    getEnvDuration("SHARE_PREVIEW_CACHE_STALE_TTL", 30*time.Minute),
 		},

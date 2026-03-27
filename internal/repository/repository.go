@@ -11,7 +11,7 @@ import (
 // ShareLink represents a short link record.
 type ShareLink struct {
 	ID              uuid.UUID
-	VideoID         uuid.UUID
+	ContentID       uuid.UUID
 	Code            string
 	CreatedByUserID *uuid.UUID
 	CreatedAt       time.Time
@@ -38,14 +38,14 @@ func New(pool *pgxpool.Pool) *Repository {
 }
 
 // Create inserts a new share link and returns it. Code must be unique.
-func (r *Repository) Create(ctx context.Context, videoID uuid.UUID, code string, createdByUserID *uuid.UUID) (*ShareLink, error) {
+func (r *Repository) Create(ctx context.Context, contentID uuid.UUID, code string, createdByUserID *uuid.UUID) (*ShareLink, error) {
 	row := r.pool.QueryRow(ctx, `
-		INSERT INTO share_links (video_id, code, created_by_user_id)
+		INSERT INTO share_links (content_id, code, created_by_user_id)
 		VALUES ($1, $2, $3)
-		RETURNING id, video_id, code, created_by_user_id, created_at
-	`, videoID, code, createdByUserID)
+		RETURNING id, content_id, code, created_by_user_id, created_at
+	`, contentID, code, createdByUserID)
 	var s ShareLink
-	err := row.Scan(&s.ID, &s.VideoID, &s.Code, &s.CreatedByUserID, &s.CreatedAt)
+	err := row.Scan(&s.ID, &s.ContentID, &s.Code, &s.CreatedByUserID, &s.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -55,12 +55,12 @@ func (r *Repository) Create(ctx context.Context, videoID uuid.UUID, code string,
 // GetByCode returns the share link for the given code, or nil if not found.
 func (r *Repository) GetByCode(ctx context.Context, code string) (*ShareLink, error) {
 	row := r.pool.QueryRow(ctx, `
-		SELECT id, video_id, code, created_by_user_id, created_at
+		SELECT id, content_id, code, created_by_user_id, created_at
 		FROM share_links
 		WHERE code = $1
 	`, code)
 	var s ShareLink
-	err := row.Scan(&s.ID, &s.VideoID, &s.Code, &s.CreatedByUserID, &s.CreatedAt)
+	err := row.Scan(&s.ID, &s.ContentID, &s.Code, &s.CreatedByUserID, &s.CreatedAt)
 	if err != nil {
 		if isNoRows(err) {
 			return nil, nil

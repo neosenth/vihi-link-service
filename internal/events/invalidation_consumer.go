@@ -99,12 +99,12 @@ func (c *InvalidationConsumer) loop() {
 		}
 		for _, msg := range msgs {
 			var payload struct {
-				Type    string `json:"type"`
-				VideoID string `json:"video_id"`
+				Type      string `json:"type"`
+				ContentID string `json:"content_id"`
 			}
-			if err := json.Unmarshal(msg.Data, &payload); err == nil && payload.VideoID != "" && payload.Type == "feed.video.updated" {
-				if invErr := c.cache.Invalidate(context.Background(), payload.VideoID); invErr != nil {
-					slog.Warn("preview cache invalidate failed", "error", invErr, "video_id", payload.VideoID)
+			if err := json.Unmarshal(msg.Data, &payload); err == nil && payload.ContentID != "" && payload.Type == "feed.content.updated" {
+				if invErr := c.cache.Invalidate(context.Background(), payload.ContentID); invErr != nil {
+					slog.Warn("preview cache invalidate failed", "error", invErr, "content_id", payload.ContentID)
 				}
 			}
 			if err := msg.Ack(); err != nil {
