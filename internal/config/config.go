@@ -151,7 +151,7 @@ func Load() (*Config, error) {
 			SubjectContentEvents: getEnv("NATS_SUBJECT_CONTENT_EVENTS", "vihi.content.events.v1"),
 		},
 		Dependencies: DependenciesConfig{
-			FeedServiceURL:              getEnv("FEED_SERVICE_URL", "http://localhost:8080"),
+			FeedServiceURL:              getEnv("FEED_SERVICE_URL", "http://localhost:8007"),
 			FeedServiceTimeout:          getEnvDuration("FEED_SERVICE_TIMEOUT", 12*time.Second),
 			FeedCircuitFailureThreshold: getEnvInt("FEED_SERVICE_CB_FAILURE_THRESHOLD", 5),
 			FeedCircuitCooldown:         getEnvDuration("FEED_SERVICE_CB_COOLDOWN", 20*time.Second),
