@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
@@ -204,16 +205,25 @@ func (c *Config) validate() error {
 	if err := mustBeValidURL("SHARE_BASE_URL", c.Share.BaseURL, false); err != nil {
 		return err
 	}
+	if err := validateRequiredSetting("NATS_SUBJECT_EVENTS", c.NATS.SubjectEvents); err != nil {
+		return err
+	}
+	if err := validateRequiredSetting("NATS_SUBJECT_CONTENT_EVENTS", c.NATS.SubjectContentEvents); err != nil {
+		return err
+	}
+	if err := validateRequiredSetting("NATS_DURABLE", c.NATS.Durable); err != nil {
+		return err
+	}
 	if c.Share.HomepageRedirectURL != "" {
 		if err := mustBeValidURL("SHARE_HOMEPAGE_REDIRECT_URL", c.Share.HomepageRedirectURL, false); err != nil {
 			return err
 		}
 	}
-	if err := mustBeValidURL("FEED_SERVICE_URL", c.Dependencies.FeedServiceURL, false); err != nil {
+	if err := validateUpstreamServiceURL("FEED_SERVICE_URL", c.Dependencies.FeedServiceURL); err != nil {
 		return err
 	}
 	if c.Dependencies.ShareCreateAuthEnabled {
-		if err := mustBeValidURL("USER_SERVICE_URL", c.Dependencies.UserServiceURL, false); err != nil {
+		if err := validateUpstreamServiceURL("USER_SERVICE_URL", c.Dependencies.UserServiceURL); err != nil {
 			return err
 		}
 	}
@@ -333,4 +343,42 @@ func mustBeValidURL(name, raw string, requireHTTPS bool) error {
 		return fmt.Errorf("%s must use http or https", name)
 	}
 	return nil
+}
+
+func validateRequiredSetting(envKey, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return fmt.Errorf("%s is required", envKey)
+	}
+	if _, inCluster := os.LookupEnv("KUBERNETES_SERVICE_HOST"); inCluster {
+		if explicit, set := os.LookupEnv(envKey); !set || strings.TrimSpace(explicit) == "" {
+			return fmt.Errorf("%s must be explicitly set when running in Kubernetes", envKey)
+		}
+	}
+	return nil
+}
+
+func validateUpstreamServiceURL(envKey, raw string) error {
+	if err := validateRequiredSetting(envKey, raw); err != nil {
+		return err
+	}
+	if err := mustBeValidURL(envKey, raw, false); err != nil {
+		return err
+	}
+	parsed, _ := url.Parse(strings.TrimSpace(raw))
+	if _, inCluster := os.LookupEnv("KUBERNETES_SERVICE_HOST"); inCluster && parsed != nil && isLoopbackHost(parsed.Hostname()) {
+		return fmt.Errorf("%s cannot use a loopback host when running in Kubernetes", envKey)
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	trimmed := strings.TrimSpace(host)
+	if trimmed == "" {
+		return false
+	}
+	if strings.EqualFold(trimmed, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(trimmed)
+	return ip != nil && ip.IsLoopback()
 }

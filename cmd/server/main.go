@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -67,10 +69,44 @@ func main() {
 		userClient = userclient.New(cfg.Dependencies.UserServiceURL, cfg.Dependencies.UserServiceTimeout)
 	}
 	h := handler.New(cfg, repo, feedClient, userClient, cache, publisher, metricsCollector)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
+		checks := []readinessCheck{
+			readyCheck("database", func() error {
+				ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+				defer cancel()
+				return pool.Ping(ctx)
+			}),
+			readyCheck("feed-service", func() error {
+				return checkHTTPDependency(r.Context(), cfg.Dependencies.FeedServiceURL)
+			}),
+		}
+		if cfg.Dependencies.ShareCreateAuthEnabled && strings.TrimSpace(cfg.Dependencies.UserServiceURL) != "" {
+			checks = append(checks, readyCheck("user-service", func() error {
+				return checkHTTPDependency(r.Context(), cfg.Dependencies.UserServiceURL)
+			}))
+		}
+		if cfg.Redis.Mode == "sentinel" || strings.TrimSpace(cfg.Redis.Addr) != "" {
+			checks = append(checks, readyCheck("redis", func() error {
+				if redisClient == nil {
+					return fmt.Errorf("redis client unavailable")
+				}
+				ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+				defer cancel()
+				return redisClient.Ping(ctx).Err()
+			}))
+		}
+		writeReadiness(w, checks)
+	})
+	mux.Handle("/", h)
 	addr := fmt.Sprintf("%s:%d", cfg.Service.Host, cfg.Service.Port)
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           h2c.NewHandler(h, &http2.Server{}),
+		Handler:           h2c.NewHandler(mux, &http2.Server{}),
 		ReadHeaderTimeout: cfg.Service.ReadHeaderTimeout,
 		ReadTimeout:       cfg.Service.ReadTimeout,
 		WriteTimeout:      cfg.Service.WriteTimeout,
@@ -100,6 +136,17 @@ func main() {
 		_ = redisClient.Close()
 	}
 	slog.Info("Bye")
+}
+
+type readinessCheck struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
+type readinessResponse struct {
+	Status string           `json:"status"`
+	Checks []readinessCheck `json:"checks"`
 }
 
 func connectDB(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, error) {
@@ -158,4 +205,43 @@ func connectRedis(ctx context.Context, cfg *config.Config) redis.UniversalClient
 		return nil
 	}
 	return client
+}
+
+func readyCheck(name string, fn func() error) readinessCheck {
+	if err := fn(); err != nil {
+		return readinessCheck{Name: name, Status: "fail", Detail: err.Error()}
+	}
+	return readinessCheck{Name: name, Status: "ok"}
+}
+
+func checkHTTPDependency(ctx context.Context, baseURL string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+"/health", nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func writeReadiness(w http.ResponseWriter, checks []readinessCheck) {
+	status := http.StatusOK
+	body := readinessResponse{Status: "ok", Checks: checks}
+	for _, check := range checks {
+		if check.Status != "ok" {
+			status = http.StatusServiceUnavailable
+			body.Status = "fail"
+			break
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
 }
