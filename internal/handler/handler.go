@@ -495,16 +495,16 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
 	commentStr := formatCount(preview.CommentCount)
 	shareStr := formatCount(preview.ShareCount)
 	statsHTML := `<p class="stats">` + likeStr + " likes · " + commentStr + " comments · " + shareStr + " shares</p>"
-	jobHTML := ""
-	if preview.Job != nil {
-		jobTitle := html.EscapeString(preview.Job.Title)
-		status := html.EscapeString(strings.TrimPrefix(preview.Job.JobStatus, "JOB_STATUS_"))
-		currency := html.EscapeString(preview.Job.Currency)
-		price := formatJobPrice(preview.Job.EstimatedPrice, preview.Job.AcceptedPrice, currency)
-		jobHTML = `<div style="margin:12px 0;padding:12px;border:1px solid #e5e7eb;border-radius:12px;text-align:left;background:#fafafa;">` +
-			`<p style="margin:0 0 4px;font-weight:600;color:#111;">` + jobTitle + `</p>` +
+	gigHTML := ""
+	if preview.Gig != nil {
+		gigTitle := html.EscapeString(preview.Gig.Title)
+		status := html.EscapeString(strings.TrimPrefix(preview.Gig.GigStatus, "GIG_STATUS_"))
+		currency := html.EscapeString(preview.Gig.Currency)
+		price := formatGigPrice(preview.Gig.EstimatedPrice, preview.Gig.AcceptedPrice, currency)
+		gigHTML = `<div style="margin:12px 0;padding:12px;border:1px solid #e5e7eb;border-radius:12px;text-align:left;background:#fafafa;">` +
+			`<p style="margin:0 0 4px;font-weight:600;color:#111;">` + gigTitle + `</p>` +
 			`<p style="margin:0;color:#4b5563;font-size:0.9rem;">Price: ` + price + `</p>` +
-			`<p style="margin:4px 0 0;color:#4b5563;font-size:0.9rem;">Status: ` + status + ` · Bids: ` + fmt.Sprintf("%d", preview.Job.BidCount) + `</p>` +
+			`<p style="margin:4px 0 0;color:#4b5563;font-size:0.9rem;">Status: ` + status + ` · Quotes: ` + fmt.Sprintf("%d", preview.Gig.QuoteCount) + `</p>` +
 			`</div>`
 	}
 	creatorBlock := ""
@@ -619,7 +619,7 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
     <section class="content">
       ` + creatorBlock + `
       <p class="caption">` + caption + `</p>
-      ` + jobHTML + `
+      ` + gigHTML + `
       ` + statsHTML + `
       <a class="open-btn" href="` + html.EscapeString(deepLink) + `" data-open-vihi="1">Open in ViHi</a>
     </section>
@@ -665,7 +665,7 @@ func formatCount(n int64) string {
 	return fmt.Sprintf("%d", n)
 }
 
-func formatJobPrice(estimated, accepted int64, currency string) string {
+func formatGigPrice(estimated, accepted int64, currency string) string {
 	c := strings.TrimSpace(currency)
 	if c == "" {
 		c = "INR"

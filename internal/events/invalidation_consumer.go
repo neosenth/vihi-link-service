@@ -123,8 +123,8 @@ func deriveDurableName(base, subject string) string {
 		return base + "-user"
 	case "vihi.chat.events.v1":
 		return base + "-chat"
-	case "vihi.job.events.v1":
-		return base + "-job"
+	case "vihi.gig.events.v1":
+		return base + "-gig"
 	default:
 		return base
 	}
@@ -134,8 +134,8 @@ func streamForSubject(subject string) string {
 	switch subject {
 	case "vihi.content.events.v1":
 		return "CONTENT_EVENTS"
-	case "vihi.share.events.v1", "vihi.job.events.v1":
-		return "JOB_SHARE_EVENTS"
+	case "vihi.share.events.v1", "vihi.gig.events.v1":
+		return "GIG_SHARE_EVENTS"
 	default:
 		return "CONTENT_EVENTS"
 	}
@@ -156,7 +156,7 @@ func parseInvalidationContentID(data []byte) (string, bool) {
 
 func shouldInvalidateContentEvent(eventType string) bool {
 	switch strings.TrimSpace(eventType) {
-	case "content.updated", "content.published", "content.archived", "content.tombstoned", "content.hero_media_changed", "content.job_extension_updated":
+	case "content.updated", "content.published", "content.archived", "content.tombstoned", "content.hero_media_changed", "content.gig_extension_updated":
 		return true
 	default:
 		return false

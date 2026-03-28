@@ -5,7 +5,7 @@ HTTP service for short share links, click stats, and web preview at the share do
 ## API
 
 - **GET /** – 302 redirect to `SHARE_HOMEPAGE_REDIRECT_URL` (e.g. https://neosenth.com).
-- **GET /v/:contentId** – Fetches share-preview from feed-service and serves HTML (thumbnail, caption, creator/stats, and job metadata when available, plus “Open in ViHi” App Link). For web/social preview when opening a share link in a browser.
+- **GET /v/:contentId** – Fetches share-preview from feed-service and serves HTML (thumbnail, caption, creator/stats, and gig metadata when available, plus “Open in ViHi” App Link). For web/social preview when opening a share link in a browser.
 - **GET /favicon.ico** – Serves the preview favicon from `public/favicon.ico`.
 - **GET /public/:asset** – Serves whitelisted preview assets (e.g. logo overlays).
 - **GET /s/:code** – 302 redirect to `{SHARE_BASE_URL}/v/{contentId}` and records a click (referrer, user_agent hash).

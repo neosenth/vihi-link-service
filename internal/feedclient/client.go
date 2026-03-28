@@ -24,16 +24,16 @@ type CreatorSummary struct {
 	IsVerified  bool   `json:"is_verified"`
 }
 
-type JobSummary struct {
-	JobID          string   `json:"job_id"`
+type GigSummary struct {
+	GigID          string   `json:"gig_id"`
 	Title          string   `json:"title"`
 	Tags           []string `json:"tags"`
 	EstimatedPrice int64    `json:"estimated_price"`
 	AcceptedPrice  int64    `json:"accepted_price"`
 	Currency       string   `json:"currency"`
-	JobStatus      string   `json:"job_status"`
-	BidCount       int32    `json:"bid_count"`
-	JobType        string   `json:"job_type"`
+	GigStatus      string   `json:"gig_status"`
+	QuoteCount       int32    `json:"quote_count"`
+	GigType        string   `json:"gig_type"`
 	LocationName   string   `json:"location_name"`
 	Deadline       int64    `json:"deadline"`
 	Urgency        string   `json:"urgency"`
@@ -53,7 +53,7 @@ type FeedItem struct {
 	CommentCount     int64           `json:"comment_count"`
 	ShareCount       int64           `json:"share_count"`
 	BookmarkCount    int64           `json:"bookmark_count"`
-	Job              *JobSummary     `json:"job"`
+	Gig              *GigSummary     `json:"gig"`
 }
 
 type Client struct {
@@ -130,20 +130,20 @@ func (c *Client) GetFeedItemByContentID(ctx context.Context, contentID string) (
 			IsVerified:  v.Creator.IsVerified,
 		}
 	}
-	if v.Job != nil {
-		out.Job = &JobSummary{
-			JobID:          v.Job.JobId,
-			Title:          v.Job.Title,
-			Tags:           v.Job.Tags,
-			EstimatedPrice: v.Job.GetEstimatedPrice(),
-			AcceptedPrice:  v.Job.GetAcceptedPrice(),
-			Currency:       v.Job.Currency,
-			JobStatus:      v.Job.JobStatus,
-			BidCount:       v.Job.BidCount,
-			JobType:        v.Job.JobType,
-			LocationName:   v.Job.LocationName,
-			Deadline:       v.Job.Deadline,
-			Urgency:        v.Job.Urgency,
+	if v.Gig != nil {
+		out.Gig = &GigSummary{
+			GigID:          v.Gig.GigId,
+			Title:          v.Gig.Title,
+			Tags:           v.Gig.Tags,
+			EstimatedPrice: v.Gig.GetEstimatedPrice(),
+			AcceptedPrice:  v.Gig.GetAcceptedPrice(),
+			Currency:       v.Gig.Currency,
+			GigStatus:      v.Gig.GigStatus,
+			QuoteCount:       v.Gig.QuoteCount,
+			GigType:        v.Gig.GigType,
+			LocationName:   v.Gig.LocationName,
+			Deadline:       v.Gig.Deadline,
+			Urgency:        v.Gig.Urgency,
 		}
 	}
 	return out, nil
