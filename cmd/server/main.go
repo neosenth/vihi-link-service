@@ -81,14 +81,6 @@ func main() {
 				defer cancel()
 				return pool.Ping(ctx)
 			}),
-			readyCheck("feed-service", func() error {
-				return checkHTTPDependency(r.Context(), cfg.Dependencies.FeedServiceURL)
-			}),
-		}
-		if cfg.Dependencies.ShareCreateAuthEnabled && strings.TrimSpace(cfg.Dependencies.UserServiceURL) != "" {
-			checks = append(checks, readyCheck("user-service", func() error {
-				return checkHTTPDependency(r.Context(), cfg.Dependencies.UserServiceURL)
-			}))
 		}
 		if cfg.Redis.Mode == "sentinel" || strings.TrimSpace(cfg.Redis.Addr) != "" {
 			checks = append(checks, readyCheck("redis", func() error {
