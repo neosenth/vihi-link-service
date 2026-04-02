@@ -68,3 +68,41 @@ func TestIsJSONContentTypeAllowsCharset(t *testing.T) {
 		t.Fatal("expected text/plain not to be treated as json")
 	}
 }
+
+func TestSanitizePreviewAssetURL(t *testing.T) {
+	fallback := "https://vihi.neosenth.com/public/vihi-logo-280px.png"
+	tests := []struct {
+		name     string
+		raw      string
+		expected string
+	}{
+		{
+			name:     "allows https asset",
+			raw:      "https://cdn.example.com/avatar.png",
+			expected: "https://cdn.example.com/avatar.png",
+		},
+		{
+			name:     "falls back on javascript url",
+			raw:      "javascript:alert(1)",
+			expected: fallback,
+		},
+		{
+			name:     "falls back on relative url",
+			raw:      "/avatar.png",
+			expected: fallback,
+		},
+		{
+			name:     "falls back on blank url",
+			raw:      "",
+			expected: fallback,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := sanitizePreviewAssetURL(tc.raw, fallback); got != tc.expected {
+				t.Fatalf("expected %q, got %q", tc.expected, got)
+			}
+		})
+	}
+}

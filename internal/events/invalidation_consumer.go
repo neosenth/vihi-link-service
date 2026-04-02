@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -43,11 +44,17 @@ func NewInvalidationConsumer(servers []string, authToken, subjectEvents, durable
 		slog.Warn("cache invalidator JetStream init failed", "error", err)
 		return &InvalidationConsumer{}
 	}
+	streamName, err := streamForSubject(subjectEvents)
+	if err != nil {
+		nc.Close()
+		slog.Warn("cache invalidator stream resolution failed", "error", err, "subject", subjectEvents)
+		return &InvalidationConsumer{}
+	}
 	durable := deriveDurableName(durableName, subjectEvents) + "-cache-invalidator"
 	sub, err := js.PullSubscribe(
 		subjectEvents,
 		durable,
-		nats.BindStream(streamForSubject(subjectEvents)),
+		nats.BindStream(streamName),
 		nats.ManualAck(),
 		nats.AckExplicit(),
 		nats.AckWait(30*time.Second),
@@ -137,14 +144,16 @@ func deriveDurableName(base, subject string) string {
 	}
 }
 
-func streamForSubject(subject string) string {
+func streamForSubject(subject string) (string, error) {
 	switch subject {
 	case "vihi.content.events.v1":
-		return "CONTENT_EVENTS"
+		return "CONTENT_EVENTS", nil
+	case "vihi.user.events.v1", "vihi.chat.events.v1":
+		return "USER_CHAT_EVENTS", nil
 	case "vihi.share.events.v1", "vihi.gig.events.v1":
-		return "GIG_SHARE_EVENTS"
+		return "GIG_SHARE_EVENTS", nil
 	default:
-		return "CONTENT_EVENTS"
+		return "", fmt.Errorf("unknown stream for subject %q", subject)
 	}
 }
 

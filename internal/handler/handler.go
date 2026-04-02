@@ -562,16 +562,17 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
 	webURL := h.buildWebPreviewURL(contentID)
 	deepLink := h.buildOpenAppDeepLink(contentID)
 	storeFallbackURL := h.buildStoreFallbackURL(webURL, r.UserAgent())
+	fallbackThumbURL := h.buildPublicAssetURL("vihi-logo-280px.png")
 	title := "ViHi"
 	if preview.Creator != nil && preview.Creator.Username != "" {
 		title = "ViHi – " + html.EscapeString(preview.Creator.Username)
 	}
 	caption := html.EscapeString(preview.Caption)
-	thumb := html.EscapeString(preview.ThumbnailURL)
+	thumb := html.EscapeString(sanitizePreviewAssetURL(preview.ThumbnailURL, fallbackThumbURL))
 	avatar := ""
 	creatorName := ""
 	if preview.Creator != nil {
-		avatar = html.EscapeString(preview.Creator.AvatarURL)
+		avatar = html.EscapeString(sanitizePreviewAssetURL(preview.Creator.AvatarURL, ""))
 		creatorName = html.EscapeString(preview.Creator.Username)
 	}
 	// Format counts for display (e.g. "1.2K" or plain number)
@@ -776,9 +777,7 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
 		)
 	}
 	avatarURL := strings.TrimSpace(profile.AvatarURL)
-	if avatarURL == "" {
-		avatarURL = h.buildPublicAssetURL("vihi-logo-280px.png")
-	}
+	avatarURL = sanitizePreviewAssetURL(avatarURL, h.buildPublicAssetURL("vihi-logo-280px.png"))
 
 	title := "ViHi – " + html.EscapeString(displayName)
 	description := html.EscapeString(bio)
@@ -1240,6 +1239,16 @@ func isSafeHTTPURL(raw string) bool {
 		return false
 	}
 	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+func sanitizePreviewAssetURL(raw, fallback string) string {
+	if isSafeHTTPURL(raw) {
+		return strings.TrimSpace(raw)
+	}
+	if isSafeHTTPURL(fallback) {
+		return strings.TrimSpace(fallback)
+	}
+	return ""
 }
 
 func sanitizeReferrer(raw string) string {
