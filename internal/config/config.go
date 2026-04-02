@@ -68,6 +68,7 @@ type NATSConfig struct {
 	Durable              string
 	SubjectEvents        string
 	SubjectContentEvents string
+	SubjectUserEvents    string
 }
 
 type DependenciesConfig struct {
@@ -150,6 +151,7 @@ func Load() (*Config, error) {
 			Durable:              getEnv("NATS_DURABLE", "share-link-service"),
 			SubjectEvents:        getEnv("NATS_SUBJECT_EVENTS", "vihi.share.events.v1"),
 			SubjectContentEvents: getEnv("NATS_SUBJECT_CONTENT_EVENTS", "vihi.content.events.v1"),
+			SubjectUserEvents:    getEnv("NATS_SUBJECT_USER_EVENTS", "vihi.user.events.v1"),
 		},
 		Dependencies: DependenciesConfig{
 			FeedServiceURL:              getEnv("FEED_SERVICE_URL", "http://localhost:8007"),

@@ -118,8 +118,48 @@ var publicAssetFiles = map[string]struct{}{
 	"vihi-logo-280px-2x.png": {},
 }
 
+var errShareTargetNotFound = errors.New("share target not found")
+
 func isValidShortCode(code string) bool {
 	return shortCodeRe.MatchString(code)
+}
+
+func normalizeCreateTarget(req CreateShortLinkRequest) (string, uuid.UUID, error) {
+	contentID := strings.TrimSpace(req.ContentID)
+	targetType := strings.TrimSpace(req.TargetType)
+	targetID := strings.TrimSpace(req.TargetID)
+	if contentID != "" {
+		if targetType != "" && targetType != repository.TargetTypeContent {
+			return "", uuid.Nil, errors.New("content_id conflicts with target_type")
+		}
+		if targetID != "" && targetID != contentID {
+			return "", uuid.Nil, errors.New("content_id conflicts with target_id")
+		}
+		targetType = repository.TargetTypeContent
+		targetID = contentID
+	}
+	if targetType == "" {
+		return "", uuid.Nil, errors.New("target_type is required")
+	}
+	switch targetType {
+	case repository.TargetTypeContent, repository.TargetTypeProfile:
+	default:
+		return "", uuid.Nil, errors.New("invalid target_type")
+	}
+	if targetID == "" {
+		if targetType == repository.TargetTypeContent {
+			return "", uuid.Nil, errors.New("content_id is required")
+		}
+		return "", uuid.Nil, errors.New("target_id is required")
+	}
+	parsedID, err := uuid.Parse(targetID)
+	if err != nil {
+		if targetType == repository.TargetTypeContent {
+			return "", uuid.Nil, errors.New("invalid content_id")
+		}
+		return "", uuid.Nil, errors.New("invalid target_id")
+	}
+	return targetType, parsedID, nil
 }
 
 // clientIP returns the client IP from X-Forwarded-For or RemoteAddr.
@@ -159,6 +199,8 @@ func New(cfg *config.Config, repo *repository.Repository, feedClient *feedclient
 
 // CreateShortLinkRequest is the JSON body for POST /api/short-links.
 type CreateShortLinkRequest struct {
+	TargetType      string  `json:"target_type,omitempty"`
+	TargetID        string  `json:"target_id,omitempty"`
 	ContentID       string  `json:"content_id"`
 	CreatedByUserID *string `json:"created_by_user_id,omitempty"`
 }
@@ -228,6 +270,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.serveContentPreview(w, r, parts[1])
 			return
 		}
+		if parts[0] == "u" && len(parts) == 2 && parts[1] != "" {
+			if !h.limit.allow("preview", clientIP(r), h.cfg.Share.RateLimitPreviewPerMin) {
+				http.Error(w, "too many requests", http.StatusTooManyRequests)
+				return
+			}
+			h.serveProfilePreview(w, r, parts[1])
+			return
+		}
 	case http.MethodPost:
 		if path == "api/short-links" {
 			if !h.limit.allow("create", clientIP(r), h.cfg.Share.RateLimitCreatePerMin) {
@@ -264,16 +314,27 @@ func (h *Handler) createShortLink(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
 		return
 	}
-	contentID, err := uuid.Parse(strings.TrimSpace(req.ContentID))
+	targetType, targetID, err := normalizeCreateTarget(req)
 	if err != nil {
-		http.Error(w, "invalid content_id", http.StatusBadRequest)
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	// Validate content is shareable via feed share-preview aggregation.
-	if err := h.validateContentShareable(r.Context(), contentID); err != nil {
-		slog.Debug("create short link: content not public or not found", "content_id", contentID, "error", err)
-		http.Error(w, "content not found or not public", http.StatusBadRequest)
+	switch targetType {
+	case repository.TargetTypeContent:
+		if err := h.validateContentShareable(r.Context(), targetID); err != nil {
+			slog.Debug("create short link: content not public or not found", "content_id", targetID, "error", err)
+			http.Error(w, "content not found or not public", http.StatusBadRequest)
+			return
+		}
+	case repository.TargetTypeProfile:
+		if err := h.validateProfileShareable(r.Context(), targetID); err != nil {
+			slog.Debug("create short link: profile not public or not found", "user_id", targetID, "error", err)
+			http.Error(w, "profile not found", http.StatusBadRequest)
+			return
+		}
+	default:
+		http.Error(w, "invalid target_type", http.StatusBadRequest)
 		return
 	}
 
@@ -304,12 +365,12 @@ func (h *Handler) createShortLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	link, err := h.repo.Create(r.Context(), contentID, code, createdBy)
+	link, err := h.repo.Create(r.Context(), targetType, targetID, code, createdBy)
 	if err != nil {
 		if isUniqueViolation(err) {
 			// Retry once with new code (collision)
 			code, _ = codegen.GenerateShortCode(h.cfg.Share.ShortCodeLen)
-			link, err = h.repo.Create(r.Context(), contentID, code, createdBy)
+			link, err = h.repo.Create(r.Context(), targetType, targetID, code, createdBy)
 		}
 		if err != nil {
 			if h.metrics != nil {
@@ -327,7 +388,7 @@ func (h *Handler) createShortLink(w http.ResponseWriter, r *http.Request) {
 		ShortURL:  base + "/s/" + link.Code,
 	}
 	if h.publisher != nil {
-		if err := h.publisher.PublishShareCreated(r.Context(), link.ContentID.String(), link.Code); err != nil {
+		if err := h.publisher.PublishShareCreated(r.Context(), link.TargetType, link.TargetID, link.Code); err != nil {
 			slog.Warn("publish share created failed", "error", err)
 		}
 	}
@@ -374,12 +435,24 @@ func (h *Handler) redirect(w http.ResponseWriter, r *http.Request, code string) 
 		}
 	}(link.ID, referrer, uaHash, region)
 	if h.publisher != nil {
-		if err := h.publisher.PublishShareClicked(r.Context(), link.ContentID.String(), link.Code); err != nil {
+		if err := h.publisher.PublishShareClicked(r.Context(), link.TargetType, link.TargetID, link.Code); err != nil {
 			slog.Warn("publish share clicked failed", "error", err)
 		}
 	}
 
-	redirectURL := strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/v/" + link.ContentID.String()
+	redirectURL, err := h.buildRedirectURL(r.Context(), link)
+	if err != nil {
+		if errors.Is(err, errShareTargetNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if h.metrics != nil {
+			h.metrics.IncErrors()
+		}
+		slog.Error("build redirect url failed", "code", code, "target_type", link.TargetType, "target_id", link.TargetID, "error", err)
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	w.Header().Set("Location", redirectURL)
 	w.WriteHeader(http.StatusFound)
 }
@@ -397,6 +470,17 @@ func (h *Handler) validateContentShareable(ctx context.Context, contentID uuid.U
 	}
 	if preview == nil {
 		return errors.New("content not found or not shareable")
+	}
+	return nil
+}
+
+func (h *Handler) validateProfileShareable(ctx context.Context, userID uuid.UUID) error {
+	profile, err := h.getProfilePreviewByUserID(ctx, userID.String())
+	if err != nil {
+		return err
+	}
+	if profile == nil {
+		return errors.New("profile not found or not shareable")
 	}
 	return nil
 }
@@ -477,7 +561,7 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
 	}
 	webURL := h.buildWebPreviewURL(contentID)
 	deepLink := h.buildOpenAppDeepLink(contentID)
-	storeFallbackURL := h.buildStoreFallbackURL(contentID, r.UserAgent())
+	storeFallbackURL := h.buildStoreFallbackURL(webURL, r.UserAgent())
 	title := "ViHi"
 	if preview.Creator != nil && preview.Creator.Username != "" {
 		title = "ViHi – " + html.EscapeString(preview.Creator.Username)
@@ -652,6 +736,251 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
 </html>`))
 }
 
+func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, usernamePath string) {
+	username, err := url.PathUnescape(strings.TrimSpace(usernamePath))
+	if err != nil || strings.TrimSpace(username) == "" {
+		http.Error(w, "invalid username", http.StatusBadRequest)
+		return
+	}
+	profile, err := h.getProfilePreviewByUsername(r.Context(), username)
+	if err != nil {
+		if h.metrics != nil {
+			h.metrics.IncErrors()
+		}
+		slog.Error("profile share-preview request failed", "username", username, "error", err)
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if profile == nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	webURL := h.buildProfilePreviewURL(profile.Username)
+	deepLink := h.buildOpenProfileAppDeepLink(profile.UserID)
+	storeFallbackURL := h.buildStoreFallbackURL(webURL, r.UserAgent())
+	displayName := strings.TrimSpace(profile.DisplayName)
+	if displayName == "" {
+		displayName = strings.TrimSpace(profile.Username)
+	}
+	if displayName == "" {
+		displayName = "ViHi"
+	}
+	bio := strings.TrimSpace(profile.Bio)
+	if bio == "" {
+		bio = fmt.Sprintf(
+			"%s followers · %.1f rating · %d gigs done",
+			formatCount(profile.FollowerCount),
+			profile.AvgRating,
+			profile.GigsDone,
+		)
+	}
+	avatarURL := strings.TrimSpace(profile.AvatarURL)
+	if avatarURL == "" {
+		avatarURL = h.buildPublicAssetURL("vihi-logo-280px.png")
+	}
+
+	title := "ViHi – " + html.EscapeString(displayName)
+	description := html.EscapeString(bio)
+	usernameText := html.EscapeString(profile.Username)
+	avatar := html.EscapeString(avatarURL)
+	followers := html.EscapeString(formatCount(profile.FollowerCount))
+	rating := html.EscapeString(fmt.Sprintf("%.1f", profile.AvgRating))
+	totalRatings := html.EscapeString(fmt.Sprintf("%d ratings", profile.TotalRatings))
+	gigsDone := html.EscapeString(fmt.Sprintf("%d gigs done", profile.GigsDone))
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	setHTMLSecurityHeaders(w)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  <meta name="theme-color" content="#f26f33">
+  <title>` + title + `</title>
+  <meta property="og:title" content="` + title + `">
+  <meta property="og:description" content="` + description + `">
+  <meta property="og:image" content="` + avatar + `">
+  <meta property="og:url" content="` + html.EscapeString(webURL) + `">
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      background: radial-gradient(circle at top, #fff4ec, #f5f7fb 52%);
+      color: #111827;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 12px;
+    }
+    .card {
+      width: 100%;
+      max-width: 520px;
+      background: #ffffff;
+      border-radius: 24px;
+      box-shadow: 0 16px 40px rgba(2, 6, 23, 0.12);
+      padding: 24px 20px;
+      text-align: center;
+    }
+    .avatar {
+      width: 104px;
+      height: 104px;
+      border-radius: 999px;
+      object-fit: cover;
+      box-shadow: 0 12px 24px rgba(242, 111, 51, 0.18);
+    }
+    .username {
+      margin: 8px 0 0;
+      color: #f26f33;
+      font-weight: 700;
+    }
+    .name {
+      margin: 12px 0 0;
+      font-size: 1.5rem;
+      font-weight: 800;
+      color: #111827;
+    }
+    .bio {
+      margin: 10px 0 0;
+      color: #4b5563;
+      line-height: 1.5;
+      word-break: break-word;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 18px;
+    }
+    .stat {
+      padding: 12px 10px;
+      border-radius: 16px;
+      background: #f8fafc;
+      border: 1px solid #e5e7eb;
+    }
+    .stat strong {
+      display: block;
+      font-size: 1rem;
+      color: #111827;
+    }
+    .stat span {
+      display: block;
+      margin-top: 4px;
+      font-size: 0.82rem;
+      color: #6b7280;
+    }
+    .open-btn {
+      display: block;
+      width: 100%;
+      margin-top: 18px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      text-decoration: none;
+      text-align: center;
+      font-weight: 700;
+      background: #111827;
+      color: #ffffff;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <img class="avatar" src="` + avatar + `" alt="">
+    <p class="username">@` + usernameText + `</p>
+    <p class="name">` + html.EscapeString(displayName) + `</p>
+    <p class="bio">` + description + `</p>
+    <section class="stats">
+      <div class="stat"><strong>` + followers + `</strong><span>Followers</span></div>
+      <div class="stat"><strong>` + rating + `</strong><span>` + totalRatings + `</span></div>
+      <div class="stat"><strong>` + html.EscapeString(fmt.Sprintf("%d", profile.GigsDone)) + `</strong><span>` + gigsDone + `</span></div>
+    </section>
+    <a class="open-btn" href="` + html.EscapeString(deepLink) + `" data-open-vihi="1">Open in ViHi</a>
+  </main>
+  <script>
+    (function () {
+      var deepLink = ` + fmt.Sprintf("%q", deepLink) + `;
+      var fallbackURL = ` + fmt.Sprintf("%q", storeFallbackURL) + `;
+      function openVihi(e) {
+        if (e) e.preventDefault();
+        var opened = false;
+        var onHidden = function () {
+          if (document.hidden) opened = true;
+        };
+        document.addEventListener("visibilitychange", onHidden, { once: true });
+        window.location.href = deepLink;
+        window.setTimeout(function () {
+          if (!opened && !document.hidden) {
+            window.location.href = fallbackURL;
+          }
+        }, 1200);
+      }
+      var links = document.querySelectorAll("[data-open-vihi='1']");
+      for (var i = 0; i < links.length; i++) {
+        links[i].addEventListener("click", openVihi);
+      }
+    })();
+  </script>
+</body>
+</html>`))
+}
+
+func (h *Handler) getProfilePreviewByUserID(ctx context.Context, userID string) (*userclient.ProfileSharePreview, error) {
+	return h.getProfilePreview(ctx, userID, "")
+}
+
+func (h *Handler) getProfilePreviewByUsername(ctx context.Context, username string) (*userclient.ProfileSharePreview, error) {
+	return h.getProfilePreview(ctx, "", username)
+}
+
+func (h *Handler) getProfilePreview(ctx context.Context, userID, username string) (*userclient.ProfileSharePreview, error) {
+	if h.userClient == nil {
+		return nil, errors.New("user client unavailable")
+	}
+
+	userID = strings.TrimSpace(userID)
+	if userID != "" && h.cache != nil {
+		if cached, stale, found, cacheErr := h.cache.GetProfile(ctx, userID); cacheErr == nil && found && !stale {
+			if h.metrics != nil {
+				h.metrics.IncCacheHit()
+			}
+			return cached, nil
+		} else if found && stale {
+			if h.metrics != nil {
+				h.metrics.IncCacheStale()
+			}
+		}
+	}
+
+	if h.metrics != nil {
+		h.metrics.IncCacheMiss()
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, h.cfg.Dependencies.UserServiceTimeout)
+	defer cancel()
+	profile, err := h.userClient.GetProfileSharePreview(requestCtx, userID, username)
+	if err != nil {
+		if userID != "" && h.cache != nil {
+			if cached, stale, found, cacheErr := h.cache.GetProfile(ctx, userID); cacheErr == nil && found && stale {
+				if h.metrics != nil {
+					h.metrics.IncFeedFallbackServed()
+				}
+				return cached, nil
+			}
+		}
+		return nil, err
+	}
+	if profile != nil && h.cache != nil && strings.TrimSpace(profile.UserID) != "" {
+		if cacheErr := h.cache.SetProfile(ctx, profile.UserID, profile); cacheErr != nil {
+			slog.Warn("profile preview cache set failed", "error", cacheErr)
+		}
+	}
+	return profile, nil
+}
+
 func formatCount(n int64) string {
 	if n <= 0 {
 		return "0"
@@ -679,8 +1008,43 @@ func formatGigPrice(estimated, accepted int64, currency string) string {
 	return fmt.Sprintf("%s %d", c, estimated)
 }
 
+func (h *Handler) buildRedirectURL(ctx context.Context, link *repository.ShareLink) (string, error) {
+	if link == nil {
+		return "", errShareTargetNotFound
+	}
+	switch link.TargetType {
+	case repository.TargetTypeProfile:
+		profile, err := h.getProfilePreviewByUserID(ctx, link.TargetID)
+		if err != nil {
+			return "", err
+		}
+		if profile == nil || strings.TrimSpace(profile.Username) == "" {
+			return "", errShareTargetNotFound
+		}
+		return h.buildProfilePreviewURL(profile.Username), nil
+	case repository.TargetTypeContent:
+		if link.ContentID != nil {
+			return h.buildWebPreviewURL(*link.ContentID), nil
+		}
+		if strings.TrimSpace(link.TargetID) == "" {
+			return "", errShareTargetNotFound
+		}
+		return strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/v/" + strings.TrimSpace(link.TargetID), nil
+	default:
+		return "", fmt.Errorf("unsupported target type %q", link.TargetType)
+	}
+}
+
 func (h *Handler) buildWebPreviewURL(contentID uuid.UUID) string {
 	return strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/v/" + contentID.String()
+}
+
+func (h *Handler) buildProfilePreviewURL(username string) string {
+	return strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/u/" + url.PathEscape(strings.TrimSpace(username))
+}
+
+func (h *Handler) buildPublicAssetURL(filename string) string {
+	return strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/public/" + url.PathEscape(strings.TrimSpace(filename))
 }
 
 func (h *Handler) buildOpenAppDeepLink(contentID uuid.UUID) string {
@@ -692,6 +1056,19 @@ func (h *Handler) buildOpenAppDeepLink(contentID uuid.UUID) string {
 		return fmt.Sprintf(tmpl, contentID.String())
 	}
 	return strings.TrimSuffix(tmpl, "/") + "/" + contentID.String()
+}
+
+func (h *Handler) buildOpenProfileAppDeepLink(userID string) string {
+	parsed, err := url.Parse(strings.TrimSpace(h.cfg.Share.BaseURL))
+	host := "vihi.neosenth.com"
+	if err == nil && parsed != nil && strings.TrimSpace(parsed.Host) != "" {
+		host = strings.TrimSpace(parsed.Host)
+	}
+	return "vihi://" + host + buildViewProfilePath(userID)
+}
+
+func buildViewProfilePath(userID string) string {
+	return "/viewProfile/" + url.PathEscape(strings.TrimSpace(userID))
 }
 
 func isIOSUserAgent(ua string) bool {
@@ -713,7 +1090,7 @@ func (h *Handler) resolveAndroidPlayStoreURL() string {
 	return ""
 }
 
-func (h *Handler) buildStoreFallbackURL(contentID uuid.UUID, ua string) string {
+func (h *Handler) buildStoreFallbackURL(webURL, ua string) string {
 	if isIOSUserAgent(ua) {
 		if appStore := strings.TrimSpace(h.cfg.AppLinks.AppleAppStoreURL); appStore != "" {
 			return appStore
@@ -724,7 +1101,7 @@ func (h *Handler) buildStoreFallbackURL(contentID uuid.UUID, ua string) string {
 			return playStore
 		}
 	}
-	return h.buildWebPreviewURL(contentID)
+	return webURL
 }
 
 // Android App Links: https://developer.android.com/training/app-links/verify-android-applinks

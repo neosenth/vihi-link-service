@@ -57,28 +57,38 @@ func (p *Publisher) Close() error {
 	return nil
 }
 
-func (p *Publisher) PublishShareClicked(ctx context.Context, contentID, code string) error {
+func (p *Publisher) PublishShareClicked(ctx context.Context, targetType, targetID, code string) error {
 	if !p.Enabled() {
 		return nil
 	}
-	return p.publish(ctx, map[string]interface{}{
-		"type":       "share.link.clicked",
-		"content_id": contentID,
-		"code":       code,
-		"timestamp":  time.Now().Unix(),
-	})
+	payload := map[string]interface{}{
+		"type":        "share.link.clicked",
+		"target_type": targetType,
+		"target_id":   targetID,
+		"code":        code,
+		"timestamp":   time.Now().Unix(),
+	}
+	if strings.TrimSpace(targetType) == "content" {
+		payload["content_id"] = targetID
+	}
+	return p.publish(ctx, payload)
 }
 
-func (p *Publisher) PublishShareCreated(ctx context.Context, contentID, code string) error {
+func (p *Publisher) PublishShareCreated(ctx context.Context, targetType, targetID, code string) error {
 	if !p.Enabled() {
 		return nil
 	}
-	return p.publish(ctx, map[string]interface{}{
-		"type":       "share.link.created",
-		"content_id": contentID,
-		"code":       code,
-		"timestamp":  time.Now().Unix(),
-	})
+	payload := map[string]interface{}{
+		"type":        "share.link.created",
+		"target_type": targetType,
+		"target_id":   targetID,
+		"code":        code,
+		"timestamp":   time.Now().Unix(),
+	}
+	if strings.TrimSpace(targetType) == "content" {
+		payload["content_id"] = targetID
+	}
+	return p.publish(ctx, payload)
 }
 
 func (p *Publisher) publish(ctx context.Context, payload map[string]interface{}) error {

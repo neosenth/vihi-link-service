@@ -60,12 +60,15 @@ func main() {
 	}
 	publisher := events.NewPublisher(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectEvents)
 	defer publisher.Close()
-	invalidations := events.NewInvalidationConsumer(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectContentEvents, cfg.NATS.Durable, cache)
-	invalidations.Start()
-	defer invalidations.Stop()
+	contentInvalidations := events.NewInvalidationConsumer(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectContentEvents, cfg.NATS.Durable, cache)
+	contentInvalidations.Start()
+	defer contentInvalidations.Stop()
+	userInvalidations := events.NewInvalidationConsumer(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectUserEvents, cfg.NATS.Durable, cache)
+	userInvalidations.Start()
+	defer userInvalidations.Stop()
 	metricsCollector := metrics.New()
 	var userClient *userclient.Client
-	if cfg.Dependencies.ShareCreateAuthEnabled && cfg.Dependencies.UserServiceURL != "" {
+	if cfg.Dependencies.UserServiceURL != "" {
 		userClient = userclient.New(cfg.Dependencies.UserServiceURL, cfg.Dependencies.UserServiceTimeout)
 	}
 	h := handler.New(cfg, repo, feedClient, userClient, cache, publisher, metricsCollector)

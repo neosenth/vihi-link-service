@@ -103,9 +103,16 @@ func (c *InvalidationConsumer) loop() {
 			continue
 		}
 		for _, msg := range msgs {
-			if contentID, ok := parseInvalidationContentID(msg.Data); ok {
-				if invErr := c.cache.Invalidate(context.Background(), contentID); invErr != nil {
-					slog.Warn("preview cache invalidate failed", "error", invErr, "content_id", contentID)
+			if contentID, profileUserID := parseInvalidationTargets(msg.Data); contentID != "" || profileUserID != "" {
+				if contentID != "" {
+					if invErr := c.cache.Invalidate(context.Background(), contentID); invErr != nil {
+						slog.Warn("preview cache invalidate failed", "error", invErr, "content_id", contentID)
+					}
+				}
+				if profileUserID != "" {
+					if invErr := c.cache.InvalidateProfile(context.Background(), profileUserID); invErr != nil {
+						slog.Warn("profile preview cache invalidate failed", "error", invErr, "user_id", profileUserID)
+					}
 				}
 			}
 			if err := msg.Ack(); err != nil {
@@ -141,22 +148,48 @@ func streamForSubject(subject string) string {
 	}
 }
 
-func parseInvalidationContentID(data []byte) (string, bool) {
+func parseInvalidationTargets(data []byte) (string, string) {
 	var ce cloudEventEnvelope
 	if err := json.Unmarshal(data, &ce); err == nil && strings.HasPrefix(strings.TrimSpace(ce.Type), "content.") {
 		var payload struct {
 			ContentID string `json:"content_id"`
 		}
 		if err := json.Unmarshal(ce.Data, &payload); err == nil && payload.ContentID != "" {
-			return payload.ContentID, shouldInvalidateContentEvent(ce.Type)
+			if shouldInvalidateContentEvent(ce.Type) {
+				return payload.ContentID, ""
+			}
 		}
 	}
-	return "", false
+	if err := json.Unmarshal(data, &ce); err == nil {
+		var payload struct {
+			FollowingID string `json:"following_id"`
+		}
+		if err := json.Unmarshal(ce.Data, &payload); err == nil && payload.FollowingID != "" {
+			if shouldInvalidateProfileEvent(ce.Type) {
+				return "", payload.FollowingID
+			}
+		}
+	}
+	return "", ""
+}
+
+func parseInvalidationContentID(data []byte) (string, bool) {
+	contentID, _ := parseInvalidationTargets(data)
+	return contentID, contentID != ""
 }
 
 func shouldInvalidateContentEvent(eventType string) bool {
 	switch strings.TrimSpace(eventType) {
 	case "content.updated", "content.published", "content.archived", "content.tombstoned", "content.hero_media_changed", "content.gig_extension_updated":
+		return true
+	default:
+		return false
+	}
+}
+
+func shouldInvalidateProfileEvent(eventType string) bool {
+	switch strings.TrimSpace(eventType) {
+	case "vihi.user.follow.created", "vihi.user.unfollow.created":
 		return true
 	default:
 		return false

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -18,6 +19,18 @@ type ValidateTokenResult struct {
 	UserID   string
 	Username string
 	Role     string
+}
+
+type ProfileSharePreview struct {
+	UserID        string
+	Username      string
+	DisplayName   string
+	Bio           string
+	AvatarURL     string
+	FollowerCount int64
+	AvgRating     float32
+	TotalRatings  int32
+	GigsDone      int32
 }
 
 type Client struct {
@@ -51,5 +64,34 @@ func (c *Client) ValidateToken(ctx context.Context, token string) (*ValidateToke
 		UserID:   resp.Msg.UserId,
 		Username: resp.Msg.Username,
 		Role:     resp.Msg.Role,
+	}, nil
+}
+
+func (c *Client) GetProfileSharePreview(ctx context.Context, userID, username string) (*ProfileSharePreview, error) {
+	req := connect.NewRequest(&userv1.GetProfileSharePreviewRequest{
+		UserId:   strings.TrimSpace(userID),
+		Username: strings.TrimSpace(username),
+	})
+	req.Header().Set(serviceNameHeader, serviceName)
+	resp, err := c.client.GetProfileSharePreview(ctx, req)
+	if err != nil {
+		if connect.CodeOf(err) == connect.CodeNotFound {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("user get profile share preview: %w", err)
+	}
+	if resp.Msg == nil || strings.TrimSpace(resp.Msg.UserId) == "" {
+		return nil, nil
+	}
+	return &ProfileSharePreview{
+		UserID:        resp.Msg.UserId,
+		Username:      resp.Msg.Username,
+		DisplayName:   resp.Msg.DisplayName,
+		Bio:           resp.Msg.Bio,
+		AvatarURL:     resp.Msg.AvatarUrl,
+		FollowerCount: resp.Msg.FollowerCount,
+		AvgRating:     resp.Msg.AvgRating,
+		TotalRatings:  resp.Msg.TotalRatings,
+		GigsDone:      resp.Msg.GigsDone,
 	}, nil
 }
