@@ -13,6 +13,7 @@ import (
 	"connectrpc.com/connect"
 	feedv1 "git.xsenth.com/neosenth/vihi-gen-go/feed/v1"
 	"git.xsenth.com/neosenth/vihi-gen-go/feed/v1/feedv1connect"
+	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 	"golang.org/x/net/http2"
 )
 
@@ -25,18 +26,16 @@ type CreatorSummary struct {
 }
 
 type GigSummary struct {
-	GigID          string   `json:"gig_id"`
-	Title          string   `json:"title"`
-	Tags           []string `json:"tags"`
-	EstimatedPrice int64    `json:"estimated_price"`
-	AcceptedPrice  int64    `json:"accepted_price"`
-	Currency       string   `json:"currency"`
-	GigStatus      string   `json:"gig_status"`
-	QuoteCount       int32    `json:"quote_count"`
-	GigType        string   `json:"gig_type"`
-	LocationName   string   `json:"location_name"`
-	Deadline       int64    `json:"deadline"`
-	Urgency        string   `json:"urgency"`
+	GigID          string `json:"gig_id"`
+	Title          string `json:"title"`
+	EstimatedPrice int64  `json:"estimated_price"`
+	AcceptedPrice  int64  `json:"accepted_price"`
+	Currency       string `json:"currency"`
+	GigStatus      string `json:"gig_status"`
+	QuoteCount     int32  `json:"quote_count"`
+	GigType        string `json:"gig_type"`
+	LocationName   string `json:"location_name"`
+	Urgency        string `json:"urgency"`
 }
 
 // FeedItem represents canonical feed-item payload from feed-service ConnectRPC.
@@ -134,16 +133,14 @@ func (c *Client) GetFeedItemByContentID(ctx context.Context, contentID string) (
 		out.Gig = &GigSummary{
 			GigID:          v.Gig.GigId,
 			Title:          v.Gig.Title,
-			Tags:           v.Gig.Tags,
 			EstimatedPrice: v.Gig.GetEstimatedPrice(),
 			AcceptedPrice:  v.Gig.GetAcceptedPrice(),
 			Currency:       v.Gig.Currency,
 			GigStatus:      v.Gig.GigStatus,
-			QuoteCount:       v.Gig.QuoteCount,
-			GigType:        v.Gig.GigType,
+			QuoteCount:     v.Gig.QuoteCount,
+			GigType:        v.Gig.GetGigType(),
 			LocationName:   v.Gig.LocationName,
-			Deadline:       v.Gig.Deadline,
-			Urgency:        v.Gig.Urgency,
+			Urgency:        gigUrgencyString(v.Gig.GetUrgency()),
 		}
 	}
 	return out, nil
@@ -222,4 +219,17 @@ func (c *Client) GetSharePreviewWithRetry(ctx context.Context, contentID string,
 		return nil, lastErr
 	}
 	return nil, nil
+}
+
+func gigUrgencyString(value gigv1.GigUrgency) string {
+	switch value {
+	case gigv1.GigUrgency_GIG_URGENCY_REGULAR:
+		return "regular"
+	case gigv1.GigUrgency_GIG_URGENCY_HIGH_PRIORITY:
+		return "high_priority"
+	case gigv1.GigUrgency_GIG_URGENCY_URGENT:
+		return "urgent"
+	default:
+		return ""
+	}
 }

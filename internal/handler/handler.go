@@ -770,10 +770,10 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
 	bio := strings.TrimSpace(profile.Bio)
 	if bio == "" {
 		bio = fmt.Sprintf(
-			"%s followers · %.1f rating · %d gigs done",
+			"%s followers · %.1f rating · %d gigs",
 			formatCount(profile.FollowerCount),
 			profile.AvgRating,
-			profile.GigsDone,
+			profile.GigsCount,
 		)
 	}
 	avatarURL := strings.TrimSpace(profile.AvatarURL)
@@ -786,7 +786,7 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
 	followers := html.EscapeString(formatCount(profile.FollowerCount))
 	rating := html.EscapeString(fmt.Sprintf("%.1f", profile.AvgRating))
 	totalRatings := html.EscapeString(fmt.Sprintf("%d ratings", profile.TotalRatings))
-	gigsDone := html.EscapeString(fmt.Sprintf("%d gigs done", profile.GigsDone))
+	gigsCountLabel := html.EscapeString(fmt.Sprintf("%d gigs", profile.GigsCount))
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	setHTMLSecurityHeaders(w)
@@ -896,7 +896,7 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
     <section class="stats">
       <div class="stat"><strong>` + followers + `</strong><span>Followers</span></div>
       <div class="stat"><strong>` + rating + `</strong><span>` + totalRatings + `</span></div>
-      <div class="stat"><strong>` + html.EscapeString(fmt.Sprintf("%d", profile.GigsDone)) + `</strong><span>` + gigsDone + `</span></div>
+      <div class="stat"><strong>` + html.EscapeString(fmt.Sprintf("%d", profile.GigsCount)) + `</strong><span>` + gigsCountLabel + `</span></div>
     </section>
     <a class="open-btn" href="` + html.EscapeString(deepLink) + `" data-open-vihi="1">Open in ViHi</a>
   </main>

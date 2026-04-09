@@ -30,7 +30,7 @@ type ProfileSharePreview struct {
 	FollowerCount int64
 	AvgRating     float32
 	TotalRatings  int32
-	GigsDone      int32
+	GigsCount     int32
 }
 
 type Client struct {
@@ -92,6 +92,6 @@ func (c *Client) GetProfileSharePreview(ctx context.Context, userID, username st
 		FollowerCount: resp.Msg.FollowerCount,
 		AvgRating:     resp.Msg.AvgRating,
 		TotalRatings:  resp.Msg.TotalRatings,
-		GigsDone:      resp.Msg.GigsDone,
+		GigsCount:     resp.Msg.GigsCount,
 	}, nil
 }
