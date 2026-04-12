@@ -232,3 +232,88 @@ func TestResolveShortLinkTargetForContentUsesCanonicalPaths(t *testing.T) {
 		t.Fatalf("unexpected app path %q", resolved.AppPath)
 	}
 }
+
+func TestBuildStoreFallbackURLUsesHomepageRedirectOnDesktop(t *testing.T) {
+	h := newTestHandler()
+
+	got := h.buildStoreFallbackURL(
+		"https://vihi.neosenth.com/v/394875f7-34ff-4aeb-bbdd-c6145c0ee808",
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+	)
+
+	if got != "https://neosenth.com" {
+		t.Fatalf("expected desktop fallback to homepage redirect, got %q", got)
+	}
+}
+
+func TestBuildPreviewOpenTargetURLUsesFallbackOnDesktop(t *testing.T) {
+	h := newTestHandler()
+
+	got := h.buildPreviewOpenTargetURL(
+		"vihi://vihi.neosenth.com/v/394875f7-34ff-4aeb-bbdd-c6145c0ee808",
+		"https://neosenth.com",
+		"Mozilla/5.0 (X11; Linux x86_64)",
+	)
+
+	if got != "https://neosenth.com" {
+		t.Fatalf("expected desktop open target to use fallback, got %q", got)
+	}
+}
+
+func TestResolveAndroidPlayStoreURLFallsBackToDefaultPackage(t *testing.T) {
+	h := newTestHandler()
+
+	got := h.resolveAndroidPlayStoreURL()
+
+	if got != "https://play.google.com/store/apps/details?id=com.neosenth.vihi" {
+		t.Fatalf("unexpected play store url %q", got)
+	}
+}
+
+func TestResolveAppleAppStoreURLUsesBundleLookup(t *testing.T) {
+	oldLookupURL := appleAppStoreLookupURL
+	defer func() { appleAppStoreLookupURL = oldLookupURL }()
+
+	lookupCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lookupCalls++
+		if got := r.URL.Query().Get("bundleId"); got != "com.neosenth.vihi" {
+			t.Fatalf("expected bundle id query, got %q", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"resultCount":1,"results":[{"trackViewUrl":"https://apps.apple.com/app/id1234567890"}]}`))
+	}))
+	defer server.Close()
+
+	appleAppStoreLookupURL = server.URL
+	h := newTestHandler()
+
+	got := h.resolveAppleAppStoreURL(context.Background())
+	if got != "https://apps.apple.com/app/id1234567890" {
+		t.Fatalf("unexpected app store url %q", got)
+	}
+
+	got = h.resolveAppleAppStoreURL(context.Background())
+	if got != "https://apps.apple.com/app/id1234567890" {
+		t.Fatalf("unexpected cached app store url %q", got)
+	}
+	if lookupCalls != 1 {
+		t.Fatalf("expected lookup to be cached after first request, got %d calls", lookupCalls)
+	}
+}
+
+func TestDesktopInstallModalIncludesStoreRoutes(t *testing.T) {
+	h := newTestHandler()
+
+	modal := h.buildDesktopInstallModalHTML()
+
+	if !strings.Contains(modal, "/stores/android") {
+		t.Fatalf("expected desktop modal to include android store route, got %q", modal)
+	}
+	if !strings.Contains(modal, "/stores/ios") {
+		t.Fatalf("expected desktop modal to include ios store route, got %q", modal)
+	}
+	if !strings.Contains(modal, "Get the app") {
+		t.Fatalf("expected desktop modal copy to be present, got %q", modal)
+	}
+}

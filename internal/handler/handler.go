@@ -45,6 +45,10 @@ type Handler struct {
 	publisher  *events.Publisher
 	metrics    *metrics.Metrics
 	limit      *rateLimitStore
+
+	appStoreLookupMu     sync.Mutex
+	appStoreLookupURL    string
+	appStoreLookupExpiry time.Time
 }
 
 // rateLimitStore holds per-IP per-route limiters (in-memory).
@@ -114,11 +118,16 @@ func (s *rateLimitStore) sweepExpiredLocked(now time.Time) {
 var shortCodeRe = regexp.MustCompile(`^[A-Za-z0-9]{1,32}$`)
 
 var publicAssetFiles = map[string]struct{}{
-	"vihi-logo-280px.png":    {},
-	"vihi-logo-280px-2x.png": {},
+	"vihi-logo-280px.png":           {},
+	"vihi-logo-280px-2x.png":        {},
+	"get-it-on-google-play.svg":     {},
+	"download-on-the-app-store.svg": {},
 }
 
 var errShareTargetNotFound = errors.New("share target not found")
+var appleAppStoreLookupURL = "https://itunes.apple.com/lookup"
+
+const defaultAppBundleID = "com.neosenth.vihi"
 
 func isValidShortCode(code string) bool {
 	return shortCodeRe.MatchString(code)
@@ -235,6 +244,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		if path == "favicon.ico" {
 			h.serveFavicon(w, r)
+			return
+		}
+		if path == "stores/android" {
+			h.serveAndroidStoreRedirect(w, r)
+			return
+		}
+		if path == "stores/ios" {
+			h.serveAppleStoreRedirect(w, r)
 			return
 		}
 		if parts[0] == "public" && len(parts) == 2 {
@@ -616,6 +633,9 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
 	webURL := h.buildWebPreviewURL(contentID)
 	deepLink := h.buildOpenAppDeepLink(contentID)
 	storeFallbackURL := h.buildStoreFallbackURL(webURL, r.UserAgent())
+	openTargetURL := html.EscapeString(h.buildPreviewOpenTargetURL(deepLink, storeFallbackURL, r.UserAgent()))
+	shouldAttemptDeepLink := h.shouldAttemptPreviewDeepLink(r.UserAgent())
+	desktopInstallModalHTML := h.buildDesktopInstallModalHTML()
 	fallbackThumbURL := h.buildPublicAssetURL("vihi-logo-280px.png")
 	creatorDisplayName := ""
 	creatorHandle := ""
@@ -899,21 +919,99 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
       gap: 8px;
       margin-top: 14px;
     }
-    .open-btn {
-      display: block;
-      width: 100%;
+	    .open-btn {
+	      display: block;
+	      width: 100%;
       margin-top: 18px;
       padding: 15px 16px;
       border-radius: 16px;
       text-decoration: none;
       text-align: center;
       font-weight: 700;
-      background: #f26f33;
-      color: #ffffff;
-      box-shadow: 0 14px 28px rgba(242, 111, 51, 0.28);
-    }
-    @media (max-width: 420px) {
-      body { padding: 12px 10px; }
+	      background: #f26f33;
+	      color: #ffffff;
+	      box-shadow: 0 14px 28px rgba(242, 111, 51, 0.28);
+	    }
+	    body.modal-open { overflow: hidden; }
+	    .store-modal[hidden] { display: none; }
+	    .store-modal {
+	      position: fixed;
+	      inset: 0;
+	      z-index: 30;
+	      display: grid;
+	      place-items: center;
+	      padding: 20px 14px;
+	    }
+	    .store-modal-backdrop {
+	      position: absolute;
+	      inset: 0;
+	      background: rgba(15, 23, 42, 0.62);
+	      backdrop-filter: blur(6px);
+	    }
+	    .store-modal-card {
+	      position: relative;
+	      width: min(100%, 420px);
+	      border-radius: 24px;
+	      background: #ffffff;
+	      border: 1px solid rgba(226, 232, 240, 0.9);
+	      box-shadow: 0 24px 64px rgba(15, 23, 42, 0.28);
+	      padding: 22px 20px 20px;
+	      text-align: center;
+	    }
+	    .store-modal-close {
+	      position: absolute;
+	      top: 12px;
+	      right: 12px;
+	      width: 36px;
+	      height: 36px;
+	      border-radius: 999px;
+	      border: 1px solid #e5e7eb;
+	      background: #ffffff;
+	      color: #111827;
+	      font-size: 1.5rem;
+	      line-height: 1;
+	      cursor: pointer;
+	    }
+	    .store-modal-eyebrow {
+	      margin: 0;
+	      color: #f26f33;
+	      font-size: 0.82rem;
+	      font-weight: 800;
+	      letter-spacing: 0.04em;
+	      text-transform: uppercase;
+	    }
+	    .store-modal-title {
+	      margin: 8px 0 0;
+	      color: #111827;
+	      font-size: 1.8rem;
+	      font-weight: 900;
+	      letter-spacing: -0.03em;
+	    }
+	    .store-modal-copy {
+	      margin: 10px auto 0;
+	      max-width: 30ch;
+	      color: #475569;
+	      font-size: 0.98rem;
+	      line-height: 1.5;
+	    }
+	    .store-modal-actions {
+	      display: grid;
+	      gap: 12px;
+	      margin-top: 18px;
+	    }
+	    .store-badge-link {
+	      display: inline-flex;
+	      justify-content: center;
+	      align-items: center;
+	      text-decoration: none;
+	    }
+	    .store-badge-image {
+	      display: block;
+	      width: min(100%, 220px);
+	      height: auto;
+	    }
+	    @media (max-width: 420px) {
+	      body { padding: 12px 10px; }
       .hero { padding: 14px 14px 0; }
       .content { padding: 16px 14px 18px; }
       .headline { font-size: 1.35rem; }
@@ -925,13 +1023,13 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
   </style>
 </head>
 <body>
-  <main class="card">
+	  <main class="card">
     <section class="hero">
       <div class="hero-top">
         <span class="hero-badge">Video post</span>
         <span class="hero-handle">` + creatorHandle + `</span>
       </div>
-      <a class="thumb-link" href="` + html.EscapeString(deepLink) + `" data-open-vihi="1">
+	      <a class="thumb-link" href="` + openTargetURL + `" data-open-vihi="1">
         <div class="media-shell">
           <img class="thumb" src="` + thumb + `" alt="Video thumbnail">
           <div class="thumb-sheen"></div>
@@ -945,16 +1043,36 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
       <p class="caption">` + caption + `</p>
       ` + gigHTML + `
       ` + statsHTML + `
-      <a class="open-btn" href="` + html.EscapeString(deepLink) + `" data-open-vihi="1">Open in ViHi</a>
-    </section>
-  </main>
-  <script>
-    (function () {
-      var deepLink = ` + fmt.Sprintf("%q", deepLink) + `;
-      var fallbackURL = ` + fmt.Sprintf("%q", storeFallbackURL) + `;
-      function openVihi(e) {
-        if (e) e.preventDefault();
-        var opened = false;
+	      <a class="open-btn" href="` + openTargetURL + `" data-open-vihi="1">Open in ViHi</a>
+	    </section>
+	  </main>
+	  ` + desktopInstallModalHTML + `
+	  <script>
+		    (function () {
+		      var deepLink = ` + fmt.Sprintf("%q", deepLink) + `;
+		      var fallbackURL = ` + fmt.Sprintf("%q", storeFallbackURL) + `;
+		      var shouldAttemptDeepLink = ` + fmt.Sprintf("%t", shouldAttemptDeepLink) + `;
+		      var installModal = document.getElementById("store-modal");
+		      function showInstallModal() {
+		        if (!installModal) {
+		          window.location.href = fallbackURL;
+		          return;
+		        }
+		        installModal.hidden = false;
+		        document.body.classList.add("modal-open");
+		      }
+		      function hideInstallModal() {
+		        if (!installModal) return;
+		        installModal.hidden = true;
+		        document.body.classList.remove("modal-open");
+		      }
+		      function openVihi(e) {
+		        if (e) e.preventDefault();
+		        if (!shouldAttemptDeepLink) {
+		          showInstallModal();
+		          return;
+		        }
+		        var opened = false;
         var onHidden = function () {
           if (document.hidden) opened = true;
         };
@@ -966,12 +1084,24 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
           }
         }, 1200);
       }
-      var links = document.querySelectorAll("[data-open-vihi='1']");
-      for (var i = 0; i < links.length; i++) {
-        links[i].addEventListener("click", openVihi);
-      }
-    })();
-  </script>
+	      var links = document.querySelectorAll("[data-open-vihi='1']");
+	      for (var i = 0; i < links.length; i++) {
+	        links[i].addEventListener("click", openVihi);
+	      }
+	      if (installModal) {
+	        installModal.addEventListener("click", function (event) {
+	          if (event.target && event.target.getAttribute("data-dismiss-modal") === "1") {
+	            hideInstallModal();
+	          }
+	        });
+	        document.addEventListener("keydown", function (event) {
+	          if (event.key === "Escape") {
+	            hideInstallModal();
+	          }
+	        });
+	      }
+	    })();
+	  </script>
 </body>
 </html>`))
 }
@@ -1007,25 +1137,34 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
 		displayName = "ViHi"
 	}
 	bio := strings.TrimSpace(profile.Bio)
-	if bio == "" {
-		bio = fmt.Sprintf(
-			"%s followers · %.1f rating · %d gigs",
-			formatCount(profile.FollowerCount),
-			profile.AvgRating,
-			profile.GigsCount,
-		)
+	summaryText := fmt.Sprintf(
+		"%s followers · %.1f rating · %d gigs",
+		formatCount(profile.FollowerCount),
+		profile.AvgRating,
+		profile.GigsCount,
+	)
+	metaDescription := bio
+	if metaDescription == "" {
+		metaDescription = summaryText
 	}
 	avatarURL := strings.TrimSpace(profile.AvatarURL)
 	avatarURL = h.previewAssetURL(avatarURL, h.buildPublicAssetURL("vihi-logo-280px.png"))
+	visibleBioHTML := ""
+	if bio != "" && bio != summaryText {
+		visibleBioHTML = `<p class="bio">` + html.EscapeString(bio) + `</p>`
+	}
 
 	title := "ViHi – " + html.EscapeString(displayName)
-	description := html.EscapeString(bio)
+	description := html.EscapeString(metaDescription)
 	usernameText := html.EscapeString(profile.Username)
 	avatar := html.EscapeString(avatarURL)
 	followers := html.EscapeString(formatCount(profile.FollowerCount))
 	rating := html.EscapeString(fmt.Sprintf("%.1f", profile.AvgRating))
 	totalRatings := html.EscapeString(fmt.Sprintf("%d ratings", profile.TotalRatings))
 	gigsCountLabel := html.EscapeString(fmt.Sprintf("%d gigs", profile.GigsCount))
+	openTargetURL := html.EscapeString(h.buildPreviewOpenTargetURL(deepLink, storeFallbackURL, r.UserAgent()))
+	shouldAttemptDeepLink := h.shouldAttemptPreviewDeepLink(r.UserAgent())
+	desktopInstallModalHTML := h.buildDesktopInstallModalHTML()
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	setHTMLSecurityHeaders(w)
@@ -1135,21 +1274,99 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
       font-size: 0.84rem;
       color: #6b7280;
     }
-    .open-btn {
-      display: block;
-      width: 100%;
+	    .open-btn {
+	      display: block;
+	      width: 100%;
       margin-top: 18px;
       padding: 15px 16px;
       border-radius: 16px;
       text-decoration: none;
       text-align: center;
       font-weight: 700;
-      background: #f26f33;
-      color: #ffffff;
-      box-shadow: 0 14px 28px rgba(242, 111, 51, 0.28);
-    }
-    @media (max-width: 460px) {
-      body { padding: 14px 10px; }
+	      background: #f26f33;
+	      color: #ffffff;
+	      box-shadow: 0 14px 28px rgba(242, 111, 51, 0.28);
+	    }
+	    body.modal-open { overflow: hidden; }
+	    .store-modal[hidden] { display: none; }
+	    .store-modal {
+	      position: fixed;
+	      inset: 0;
+	      z-index: 30;
+	      display: grid;
+	      place-items: center;
+	      padding: 20px 14px;
+	    }
+	    .store-modal-backdrop {
+	      position: absolute;
+	      inset: 0;
+	      background: rgba(15, 23, 42, 0.62);
+	      backdrop-filter: blur(6px);
+	    }
+	    .store-modal-card {
+	      position: relative;
+	      width: min(100%, 420px);
+	      border-radius: 24px;
+	      background: #ffffff;
+	      border: 1px solid rgba(226, 232, 240, 0.9);
+	      box-shadow: 0 24px 64px rgba(15, 23, 42, 0.28);
+	      padding: 22px 20px 20px;
+	      text-align: center;
+	    }
+	    .store-modal-close {
+	      position: absolute;
+	      top: 12px;
+	      right: 12px;
+	      width: 36px;
+	      height: 36px;
+	      border-radius: 999px;
+	      border: 1px solid #e5e7eb;
+	      background: #ffffff;
+	      color: #111827;
+	      font-size: 1.5rem;
+	      line-height: 1;
+	      cursor: pointer;
+	    }
+	    .store-modal-eyebrow {
+	      margin: 0;
+	      color: #f26f33;
+	      font-size: 0.82rem;
+	      font-weight: 800;
+	      letter-spacing: 0.04em;
+	      text-transform: uppercase;
+	    }
+	    .store-modal-title {
+	      margin: 8px 0 0;
+	      color: #111827;
+	      font-size: 1.8rem;
+	      font-weight: 900;
+	      letter-spacing: -0.03em;
+	    }
+	    .store-modal-copy {
+	      margin: 10px auto 0;
+	      max-width: 30ch;
+	      color: #475569;
+	      font-size: 0.98rem;
+	      line-height: 1.5;
+	    }
+	    .store-modal-actions {
+	      display: grid;
+	      gap: 12px;
+	      margin-top: 18px;
+	    }
+	    .store-badge-link {
+	      display: inline-flex;
+	      justify-content: center;
+	      align-items: center;
+	      text-decoration: none;
+	    }
+	    .store-badge-image {
+	      display: block;
+	      width: min(100%, 220px);
+	      height: auto;
+	    }
+	    @media (max-width: 460px) {
+	      body { padding: 14px 10px; }
       .card { padding: 14px 14px 16px; }
       .hero { padding: 18px 14px 16px; border-radius: 20px; }
       .avatar { width: 92px; height: 92px; }
@@ -1165,26 +1382,46 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
       <img class="avatar" src="` + avatar + `" alt="">
       <p class="username">@` + usernameText + `</p>
       <p class="name">` + html.EscapeString(displayName) + `</p>
-      <p class="bio">` + description + `</p>
-      <p class="summary-line">` + followers + ` followers · ` + rating + ` rating · ` + html.EscapeString(fmt.Sprintf("%d", profile.GigsCount)) + ` gigs</p>
-    </section>
-    <section class="stats">
-      <div class="stat"><strong>` + followers + `</strong><span>Followers</span></div>
-      <div class="stat"><strong>` + rating + `</strong><span>` + totalRatings + `</span></div>
-      <div class="stat"><strong>` + html.EscapeString(fmt.Sprintf("%d", profile.GigsCount)) + `</strong><span>` + gigsCountLabel + `</span></div>
-    </section>
-    <a class="open-btn" href="` + html.EscapeString(deepLink) + `" data-open-vihi="1">Open in ViHi</a>
-  </main>
-  <script>
-    (function () {
-      var deepLink = ` + fmt.Sprintf("%q", deepLink) + `;
-      var fallbackURL = ` + fmt.Sprintf("%q", storeFallbackURL) + `;
-      function openVihi(e) {
-        if (e) e.preventDefault();
-        var opened = false;
-        var onHidden = function () {
-          if (document.hidden) opened = true;
-        };
+	      ` + visibleBioHTML + `
+	      <p class="summary-line">` + html.EscapeString(summaryText) + `</p>
+	    </section>
+	    <section class="stats">
+	      <div class="stat"><strong>` + followers + `</strong><span>Followers</span></div>
+	      <div class="stat"><strong>` + rating + `</strong><span>` + totalRatings + `</span></div>
+	      <div class="stat"><strong>` + html.EscapeString(fmt.Sprintf("%d", profile.GigsCount)) + `</strong><span>` + gigsCountLabel + `</span></div>
+	    </section>
+	    <a class="open-btn" href="` + openTargetURL + `" data-open-vihi="1">Open in ViHi</a>
+	  </main>
+	  ` + desktopInstallModalHTML + `
+	  <script>
+	    (function () {
+	      var deepLink = ` + fmt.Sprintf("%q", deepLink) + `;
+	      var fallbackURL = ` + fmt.Sprintf("%q", storeFallbackURL) + `;
+	      var shouldAttemptDeepLink = ` + fmt.Sprintf("%t", shouldAttemptDeepLink) + `;
+	      var installModal = document.getElementById("store-modal");
+	      function showInstallModal() {
+	        if (!installModal) {
+	          window.location.href = fallbackURL;
+	          return;
+	        }
+	        installModal.hidden = false;
+	        document.body.classList.add("modal-open");
+	      }
+	      function hideInstallModal() {
+	        if (!installModal) return;
+	        installModal.hidden = true;
+	        document.body.classList.remove("modal-open");
+	      }
+	      function openVihi(e) {
+	        if (e) e.preventDefault();
+	        if (!shouldAttemptDeepLink) {
+	          showInstallModal();
+	          return;
+	        }
+	        var opened = false;
+	        var onHidden = function () {
+	          if (document.hidden) opened = true;
+	        };
         document.addEventListener("visibilitychange", onHidden, { once: true });
         window.location.href = deepLink;
         window.setTimeout(function () {
@@ -1193,12 +1430,24 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
           }
         }, 1200);
       }
-      var links = document.querySelectorAll("[data-open-vihi='1']");
-      for (var i = 0; i < links.length; i++) {
-        links[i].addEventListener("click", openVihi);
-      }
-    })();
-  </script>
+	      var links = document.querySelectorAll("[data-open-vihi='1']");
+	      for (var i = 0; i < links.length; i++) {
+	        links[i].addEventListener("click", openVihi);
+	      }
+	      if (installModal) {
+	        installModal.addEventListener("click", function (event) {
+	          if (event.target && event.target.getAttribute("data-dismiss-modal") === "1") {
+	            hideInstallModal();
+	          }
+	        });
+	        document.addEventListener("keydown", function (event) {
+	          if (event.key === "Escape") {
+	            hideInstallModal();
+	          }
+	        });
+	      }
+	    })();
+	  </script>
 </body>
 </html>`))
 }
@@ -1356,6 +1605,28 @@ func (h *Handler) buildPublicAssetURL(filename string) string {
 	return strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/public/" + url.PathEscape(strings.TrimSpace(filename))
 }
 
+func (h *Handler) buildDesktopInstallModalHTML() string {
+	googleBadgeURL := html.EscapeString(h.buildPublicAssetURL("get-it-on-google-play.svg"))
+	appStoreBadgeURL := html.EscapeString(h.buildPublicAssetURL("download-on-the-app-store.svg"))
+	return `<div class="store-modal" id="store-modal" hidden>
+	  <div class="store-modal-backdrop" data-dismiss-modal="1"></div>
+	  <section class="store-modal-card" role="dialog" aria-modal="true" aria-labelledby="store-modal-title">
+	    <button class="store-modal-close" type="button" aria-label="Close" data-dismiss-modal="1">&times;</button>
+	    <p class="store-modal-eyebrow">Open in ViHi</p>
+	    <h2 class="store-modal-title" id="store-modal-title">Get the app</h2>
+	    <p class="store-modal-copy">Install ViHi to keep watching, sharing, and opening links right in the app.</p>
+	    <div class="store-modal-actions">
+	      <a class="store-badge-link" href="/stores/android" rel="noopener noreferrer">
+	        <img src="` + googleBadgeURL + `" alt="Get it on Google Play" class="store-badge-image">
+	      </a>
+	      <a class="store-badge-link" href="/stores/ios" rel="noopener noreferrer">
+	        <img src="` + appStoreBadgeURL + `" alt="Download on the App Store" class="store-badge-image">
+	      </a>
+	    </div>
+	  </section>
+	</div>`
+}
+
 func (h *Handler) buildOpenAppDeepLink(contentID uuid.UUID) string {
 	tmpl := strings.TrimSpace(h.cfg.AppLinks.OpenAppDeepLinkTemplate)
 	if tmpl == "" {
@@ -1401,7 +1672,11 @@ func (h *Handler) resolveAndroidPlayStoreURL() string {
 	if u := strings.TrimSpace(h.cfg.AppLinks.AndroidPlayStoreURL); u != "" {
 		return u
 	}
-	if pkg := strings.TrimSpace(h.cfg.AppLinks.AndroidPackageName); pkg != "" {
+	pkg := strings.TrimSpace(h.cfg.AppLinks.AndroidPackageName)
+	if pkg == "" {
+		pkg = defaultAppBundleID
+	}
+	if pkg != "" {
 		return "https://play.google.com/store/apps/details?id=" + url.QueryEscape(pkg)
 	}
 	return ""
@@ -1409,16 +1684,119 @@ func (h *Handler) resolveAndroidPlayStoreURL() string {
 
 func (h *Handler) buildStoreFallbackURL(webURL, ua string) string {
 	if isIOSUserAgent(ua) {
-		if appStore := strings.TrimSpace(h.cfg.AppLinks.AppleAppStoreURL); appStore != "" {
-			return appStore
-		}
+		return h.buildStoreRouteURL("ios")
 	}
 	if isAndroidUserAgent(ua) {
-		if playStore := h.resolveAndroidPlayStoreURL(); playStore != "" {
-			return playStore
-		}
+		return h.buildStoreRouteURL("android")
+	}
+	if homepage := strings.TrimSpace(h.cfg.Share.HomepageRedirectURL); homepage != "" {
+		return homepage
 	}
 	return webURL
+}
+
+func (h *Handler) buildStoreRouteURL(platform string) string {
+	base := strings.TrimSuffix(h.cfg.Share.BaseURL, "/")
+	if base == "" {
+		return "/stores/" + platform
+	}
+	return base + "/stores/" + platform
+}
+
+func (h *Handler) serveAndroidStoreRedirect(w http.ResponseWriter, r *http.Request) {
+	target := h.resolveAndroidPlayStoreURL()
+	if target == "" {
+		target = h.buildStoreFallbackURL(strings.TrimSuffix(h.cfg.Share.BaseURL, "/"), "")
+	}
+	http.Redirect(w, r, target, http.StatusFound)
+}
+
+func (h *Handler) serveAppleStoreRedirect(w http.ResponseWriter, r *http.Request) {
+	target := h.resolveAppleAppStoreURL(r.Context())
+	if target == "" {
+		target = h.buildStoreFallbackURL(strings.TrimSuffix(h.cfg.Share.BaseURL, "/"), "")
+	}
+	http.Redirect(w, r, target, http.StatusFound)
+}
+
+type appleAppStoreLookupResponse struct {
+	ResultCount int `json:"resultCount"`
+	Results     []struct {
+		TrackViewURL string `json:"trackViewUrl"`
+	} `json:"results"`
+}
+
+func (h *Handler) resolveAppleAppStoreURL(ctx context.Context) string {
+	if u := strings.TrimSpace(h.cfg.AppLinks.AppleAppStoreURL); u != "" {
+		return u
+	}
+
+	now := time.Now()
+	h.appStoreLookupMu.Lock()
+	if h.appStoreLookupExpiry.After(now) {
+		cached := h.appStoreLookupURL
+		h.appStoreLookupMu.Unlock()
+		return cached
+	}
+	h.appStoreLookupMu.Unlock()
+
+	bundleID := strings.TrimSpace(h.cfg.AppLinks.AppleBundleID)
+	if bundleID == "" {
+		bundleID = defaultAppBundleID
+	}
+	if bundleID == "" {
+		return ""
+	}
+
+	lookupURL := appleAppStoreLookupURL + "?bundleId=" + url.QueryEscape(bundleID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, lookupURL, nil)
+	if err != nil {
+		return ""
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		h.cacheAppleStoreLookup("", 30*time.Minute)
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		h.cacheAppleStoreLookup("", 30*time.Minute)
+		return ""
+	}
+
+	var payload appleAppStoreLookupResponse
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		h.cacheAppleStoreLookup("", 30*time.Minute)
+		return ""
+	}
+	for _, result := range payload.Results {
+		resolved := strings.TrimSpace(result.TrackViewURL)
+		if isSafeHTTPURL(resolved) {
+			h.cacheAppleStoreLookup(resolved, 24*time.Hour)
+			return resolved
+		}
+	}
+
+	h.cacheAppleStoreLookup("", 30*time.Minute)
+	return ""
+}
+
+func (h *Handler) cacheAppleStoreLookup(resolved string, ttl time.Duration) {
+	h.appStoreLookupMu.Lock()
+	defer h.appStoreLookupMu.Unlock()
+	h.appStoreLookupURL = resolved
+	h.appStoreLookupExpiry = time.Now().Add(ttl)
+}
+
+func (h *Handler) shouldAttemptPreviewDeepLink(ua string) bool {
+	return isIOSUserAgent(ua) || isAndroidUserAgent(ua)
+}
+
+func (h *Handler) buildPreviewOpenTargetURL(deepLink, fallbackURL, ua string) string {
+	if h.shouldAttemptPreviewDeepLink(ua) {
+		return deepLink
+	}
+	return fallbackURL
 }
 
 // Android App Links: https://developer.android.com/training/app-links/verify-android-applinks
