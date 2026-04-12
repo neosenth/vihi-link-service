@@ -1,13 +1,17 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"vihi-share-link-service/internal/config"
+	"vihi-share-link-service/internal/repository"
 )
 
 func newTestHandler() *Handler {
@@ -203,7 +207,28 @@ func TestAppleAppSiteAssociationIncludesProfilePaths(t *testing.T) {
 		t.Fatalf("expected one app links detail entry, got %d", len(payload.AppLinks.Details))
 	}
 	paths := payload.AppLinks.Details[0].Paths
-	if len(paths) != 2 || paths[0] != "/v/*" || paths[1] != "/u/*" {
-		t.Fatalf("expected app links paths to include /v/* and /u/*, got %#v", paths)
+	if len(paths) != 3 || paths[0] != "/v/*" || paths[1] != "/u/*" || paths[2] != "/s/*" {
+		t.Fatalf("expected app links paths to include /v/*, /u/*, and /s/*, got %#v", paths)
+	}
+}
+
+func TestResolveShortLinkTargetForContentUsesCanonicalPaths(t *testing.T) {
+	h := newTestHandler()
+	contentID := uuid.MustParse("394875f7-34ff-4aeb-bbdd-c6145c0ee808")
+
+	resolved, err := h.resolveShortLinkTarget(context.Background(), &repository.ShareLink{
+		TargetType: repository.TargetTypeContent,
+		TargetID:   contentID.String(),
+		ContentID:  &contentID,
+	})
+	if err != nil {
+		t.Fatalf("expected content target to resolve, got error %v", err)
+	}
+
+	if resolved.RedirectURL != "https://vihi.neosenth.com/v/394875f7-34ff-4aeb-bbdd-c6145c0ee808" {
+		t.Fatalf("unexpected redirect url %q", resolved.RedirectURL)
+	}
+	if resolved.AppPath != "/v/394875f7-34ff-4aeb-bbdd-c6145c0ee808" {
+		t.Fatalf("unexpected app path %q", resolved.AppPath)
 	}
 }

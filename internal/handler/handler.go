@@ -211,6 +211,18 @@ type CreateShortLinkResponse struct {
 	ShortURL  string `json:"short_url"`
 }
 
+// ResolveShortLinkResponse is the JSON response for resolving a short link
+// into a concrete in-app and web target.
+type ResolveShortLinkResponse struct {
+	ShortCode   string `json:"short_code"`
+	TargetType  string `json:"target_type"`
+	TargetID    string `json:"target_id,omitempty"`
+	ContentID   string `json:"content_id,omitempty"`
+	Username    string `json:"username,omitempty"`
+	RedirectURL string `json:"redirect_url"`
+	AppPath     string `json:"app_path"`
+}
+
 // ServeHTTP routes requests.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.metrics != nil {
@@ -251,6 +263,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if parts[1] == "apple-app-site-association" {
 				h.serveAppleAppSiteAssociation(w)
+				return
+			}
+		}
+		if strings.HasPrefix(path, "api/short-links/") && strings.HasSuffix(path, "/resolve") {
+			apiParts := strings.Split(path, "/")
+			if len(apiParts) == 4 && apiParts[1] == "short-links" && apiParts[2] != "" && apiParts[3] == "resolve" {
+				if !h.limit.allow("redirect", clientIP(r), h.cfg.Share.RateLimitRedirectPerMin) {
+					http.Error(w, "too many requests", http.StatusTooManyRequests)
+					return
+				}
+				h.resolveShortLink(w, r, apiParts[2])
 				return
 			}
 		}
@@ -416,29 +439,7 @@ func (h *Handler) redirect(w http.ResponseWriter, r *http.Request, code string) 
 		return
 	}
 
-	// Record click (best-effort; don't block redirect)
-	var referrer, uaHash, region *string
-	if ref := sanitizeReferrer(r.Referer()); ref != "" {
-		referrer = &ref
-	}
-	ua := r.UserAgent()
-	if ua != "" {
-		// Store hash to avoid storing full UA (privacy)
-		hash := hashString(ua)
-		uaHash = &hash
-	}
-	go func(linkID uuid.UUID, referrer, uaHash, region *string) {
-		clickCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		if err := h.repo.RecordClick(clickCtx, linkID, referrer, uaHash, region); err != nil {
-			slog.Warn("record click failed", "error", err)
-		}
-	}(link.ID, referrer, uaHash, region)
-	if h.publisher != nil {
-		if err := h.publisher.PublishShareClicked(r.Context(), link.TargetType, link.TargetID, link.Code); err != nil {
-			slog.Warn("publish share clicked failed", "error", err)
-		}
-	}
+	h.recordShareClick(r, link)
 
 	redirectURL, err := h.buildRedirectURL(r.Context(), link)
 	if err != nil {
@@ -455,6 +456,59 @@ func (h *Handler) redirect(w http.ResponseWriter, r *http.Request, code string) 
 	}
 	w.Header().Set("Location", redirectURL)
 	w.WriteHeader(http.StatusFound)
+}
+
+func (h *Handler) resolveShortLink(w http.ResponseWriter, r *http.Request, code string) {
+	if !isValidShortCode(strings.TrimSpace(code)) {
+		http.Error(w, "invalid code", http.StatusBadRequest)
+		return
+	}
+	if h.repo == nil {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	link, err := h.repo.GetByCode(r.Context(), code)
+	if err != nil {
+		if h.metrics != nil {
+			h.metrics.IncErrors()
+		}
+		slog.Error("resolve short link get by code failed", "code", code, "error", err)
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if link == nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	h.recordShareClick(r, link)
+
+	resolved, err := h.resolveShortLinkTarget(r.Context(), link)
+	if err != nil {
+		if errors.Is(err, errShareTargetNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if h.metrics != nil {
+			h.metrics.IncErrors()
+		}
+		slog.Error("resolve short link target failed", "code", code, "target_type", link.TargetType, "target_id", link.TargetID, "error", err)
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "private, max-age=60")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(ResolveShortLinkResponse{
+		ShortCode:   link.Code,
+		TargetType:  resolved.TargetType,
+		TargetID:    resolved.TargetID,
+		ContentID:   resolved.ContentID,
+		Username:    resolved.Username,
+		RedirectURL: resolved.RedirectURL,
+		AppPath:     resolved.AppPath,
+	})
 }
 
 // validateContentShareable returns nil if feed share preview exists for the content item.
@@ -1228,30 +1282,65 @@ func formatGigPrice(estimated, accepted int64, currency string) string {
 	return fmt.Sprintf("%s %d", c, estimated)
 }
 
+type resolvedShortLinkTarget struct {
+	TargetType  string
+	TargetID    string
+	ContentID   string
+	Username    string
+	RedirectURL string
+	AppPath     string
+}
+
 func (h *Handler) buildRedirectURL(ctx context.Context, link *repository.ShareLink) (string, error) {
+	resolved, err := h.resolveShortLinkTarget(ctx, link)
+	if err != nil {
+		return "", err
+	}
+	return resolved.RedirectURL, nil
+}
+
+func (h *Handler) resolveShortLinkTarget(ctx context.Context, link *repository.ShareLink) (*resolvedShortLinkTarget, error) {
 	if link == nil {
-		return "", errShareTargetNotFound
+		return nil, errShareTargetNotFound
 	}
 	switch link.TargetType {
 	case repository.TargetTypeProfile:
 		profile, err := h.getProfilePreviewByUserID(ctx, link.TargetID)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if profile == nil || strings.TrimSpace(profile.Username) == "" {
-			return "", errShareTargetNotFound
+			return nil, errShareTargetNotFound
 		}
-		return h.buildProfilePreviewURL(profile.Username), nil
+		username := strings.TrimSpace(profile.Username)
+		return &resolvedShortLinkTarget{
+			TargetType:  repository.TargetTypeProfile,
+			TargetID:    strings.TrimSpace(link.TargetID),
+			Username:    username,
+			RedirectURL: h.buildProfilePreviewURL(username),
+			AppPath:     buildSharedProfilePath(username),
+		}, nil
 	case repository.TargetTypeContent:
+		contentID := strings.TrimSpace(link.TargetID)
 		if link.ContentID != nil {
-			return h.buildWebPreviewURL(*link.ContentID), nil
+			contentID = link.ContentID.String()
 		}
-		if strings.TrimSpace(link.TargetID) == "" {
-			return "", errShareTargetNotFound
+		if contentID == "" {
+			return nil, errShareTargetNotFound
 		}
-		return strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/v/" + strings.TrimSpace(link.TargetID), nil
+		redirectURL := strings.TrimSuffix(h.cfg.Share.BaseURL, "/") + "/v/" + contentID
+		if link.ContentID != nil {
+			redirectURL = h.buildWebPreviewURL(*link.ContentID)
+		}
+		return &resolvedShortLinkTarget{
+			TargetType:  repository.TargetTypeContent,
+			TargetID:    strings.TrimSpace(link.TargetID),
+			ContentID:   contentID,
+			RedirectURL: redirectURL,
+			AppPath:     buildSharedVideoPath(contentID),
+		}, nil
 	default:
-		return "", fmt.Errorf("unsupported target type %q", link.TargetType)
+		return nil, fmt.Errorf("unsupported target type %q", link.TargetType)
 	}
 }
 
@@ -1293,6 +1382,10 @@ func buildViewProfilePath(userID string) string {
 
 func buildSharedProfilePath(username string) string {
 	return "/u/" + url.PathEscape(strings.TrimSpace(username))
+}
+
+func buildSharedVideoPath(contentID string) string {
+	return "/v/" + url.PathEscape(strings.TrimSpace(contentID))
 }
 
 func isIOSUserAgent(ua string) bool {
@@ -1390,11 +1483,40 @@ func (h *Handler) serveAppleAppSiteAssociation(w http.ResponseWriter) {
 	if h.cfg.AppLinks.AppleTeamID != "" && h.cfg.AppLinks.AppleBundleID != "" {
 		payload.AppLinks.Details = []appleAppLinkDetail{{
 			AppID: h.cfg.AppLinks.AppleTeamID + "." + h.cfg.AppLinks.AppleBundleID,
-			Paths: []string{"/v/*", "/u/*"},
+			Paths: []string{"/v/*", "/u/*", "/s/*"},
 		}}
 	}
 	if err := json.NewEncoder(w).Encode(payload); err != nil {
 		slog.Warn("serve apple-app-site-association encode", "error", err)
+	}
+}
+
+func (h *Handler) recordShareClick(r *http.Request, link *repository.ShareLink) {
+	if link == nil || h.repo == nil {
+		return
+	}
+
+	var referrer, uaHash, region *string
+	if ref := sanitizeReferrer(r.Referer()); ref != "" {
+		referrer = &ref
+	}
+	if ua := r.UserAgent(); ua != "" {
+		hash := hashString(ua)
+		uaHash = &hash
+	}
+
+	go func(linkID uuid.UUID, referrer, uaHash, region *string) {
+		clickCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := h.repo.RecordClick(clickCtx, linkID, referrer, uaHash, region); err != nil {
+			slog.Warn("record click failed", "error", err)
+		}
+	}(link.ID, referrer, uaHash, region)
+
+	if h.publisher != nil {
+		if err := h.publisher.PublishShareClicked(r.Context(), link.TargetType, link.TargetID, link.Code); err != nil {
+			slog.Warn("publish share clicked failed", "error", err)
+		}
 	}
 }
 
