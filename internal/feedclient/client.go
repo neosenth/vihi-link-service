@@ -22,7 +22,6 @@ type CreatorSummary struct {
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
 	AvatarURL   string `json:"avatar_url"`
-	IsVerified  bool   `json:"is_verified"`
 }
 
 type GigSummary struct {
@@ -126,7 +125,6 @@ func (c *Client) GetFeedItemByContentID(ctx context.Context, contentID string) (
 			Username:    v.Creator.Username,
 			DisplayName: v.Creator.DisplayName,
 			AvatarURL:   v.Creator.AvatarUrl,
-			IsVerified:  v.Creator.IsVerified,
 		}
 	}
 	if v.Gig != nil {
@@ -138,7 +136,7 @@ func (c *Client) GetFeedItemByContentID(ctx context.Context, contentID string) (
 			Currency:       v.Gig.Currency,
 			GigStatus:      v.Gig.GigStatus,
 			QuoteCount:     v.Gig.QuoteCount,
-			GigType:        v.Gig.GetGigType(),
+			GigType:        gigTypeString(v.Gig.GetGigType()),
 			LocationName:   v.Gig.LocationName,
 			Urgency:        gigUrgencyString(v.Gig.GetUrgency()),
 		}
@@ -229,6 +227,19 @@ func gigUrgencyString(value gigv1.GigUrgency) string {
 		return "high_priority"
 	case gigv1.GigUrgency_GIG_URGENCY_URGENT:
 		return "urgent"
+	default:
+		return ""
+	}
+}
+
+func gigTypeString(value gigv1.GigType) string {
+	switch value {
+	case gigv1.GigType_GIG_TYPE_ONSITE:
+		return "onsite"
+	case gigv1.GigType_GIG_TYPE_REMOTE:
+		return "remote"
+	case gigv1.GigType_GIG_TYPE_HYBRID:
+		return "hybrid"
 	default:
 		return ""
 	}
