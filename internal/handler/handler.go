@@ -758,7 +758,7 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
 	}
 
 	webURL := h.buildProfilePreviewURL(profile.Username)
-	deepLink := h.buildOpenProfileAppDeepLink(profile.UserID)
+	deepLink := h.buildOpenProfileAppDeepLink(profile.Username)
 	storeFallbackURL := h.buildStoreFallbackURL(webURL, r.UserAgent())
 	displayName := strings.TrimSpace(profile.DisplayName)
 	if displayName == "" {
@@ -1057,17 +1057,21 @@ func (h *Handler) buildOpenAppDeepLink(contentID uuid.UUID) string {
 	return strings.TrimSuffix(tmpl, "/") + "/" + contentID.String()
 }
 
-func (h *Handler) buildOpenProfileAppDeepLink(userID string) string {
+func (h *Handler) buildOpenProfileAppDeepLink(username string) string {
 	parsed, err := url.Parse(strings.TrimSpace(h.cfg.Share.BaseURL))
 	host := "vihi.neosenth.com"
 	if err == nil && parsed != nil && strings.TrimSpace(parsed.Host) != "" {
 		host = strings.TrimSpace(parsed.Host)
 	}
-	return "vihi://" + host + buildViewProfilePath(userID)
+	return "vihi://" + host + buildSharedProfilePath(username)
 }
 
 func buildViewProfilePath(userID string) string {
 	return "/viewProfile/" + url.PathEscape(strings.TrimSpace(userID))
+}
+
+func buildSharedProfilePath(username string) string {
+	return "/u/" + url.PathEscape(strings.TrimSpace(username))
 }
 
 func isIOSUserAgent(ua string) bool {
@@ -1165,7 +1169,7 @@ func (h *Handler) serveAppleAppSiteAssociation(w http.ResponseWriter) {
 	if h.cfg.AppLinks.AppleTeamID != "" && h.cfg.AppLinks.AppleBundleID != "" {
 		payload.AppLinks.Details = []appleAppLinkDetail{{
 			AppID: h.cfg.AppLinks.AppleTeamID + "." + h.cfg.AppLinks.AppleBundleID,
-			Paths: []string{"/v/*"},
+			Paths: []string{"/v/*", "/u/*"},
 		}}
 	}
 	if err := json.NewEncoder(w).Encode(payload); err != nil {

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -104,5 +105,51 @@ func TestSanitizePreviewAssetURL(t *testing.T) {
 				t.Fatalf("expected %q, got %q", tc.expected, got)
 			}
 		})
+	}
+}
+
+func TestBuildOpenProfileAppDeepLinkUsesSharedUsernamePath(t *testing.T) {
+	h := newTestHandler()
+
+	got := h.buildOpenProfileAppDeepLink("rahul.singh")
+
+	if got != "vihi://vihi.neosenth.com/u/rahul.singh" {
+		t.Fatalf("expected username-based app deep link, got %q", got)
+	}
+}
+
+func TestAppleAppSiteAssociationIncludesProfilePaths(t *testing.T) {
+	h := New(&config.Config{
+		Share: config.ShareConfig{
+			BaseURL:                 "https://vihi.neosenth.com",
+			HomepageRedirectURL:     "https://neosenth.com",
+			RateLimitCreatePerMin:   100,
+			RateLimitRedirectPerMin: 100,
+			RateLimitPreviewPerMin:  100,
+			MaxCreateBodyBytes:      1024,
+		},
+		AppLinks: config.AppLinksConfig{
+			AppleTeamID:   "TEAM123",
+			AppleBundleID: "com.neosenth.vihi",
+		},
+	}, nil, nil, nil, nil, nil, nil)
+
+	rec := httptest.NewRecorder()
+	h.serveAppleAppSiteAssociation(rec)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
+	}
+
+	var payload appleAppSiteAssociation
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("expected valid json payload, got error %v", err)
+	}
+	if len(payload.AppLinks.Details) != 1 {
+		t.Fatalf("expected one app links detail entry, got %d", len(payload.AppLinks.Details))
+	}
+	paths := payload.AppLinks.Details[0].Paths
+	if len(paths) != 2 || paths[0] != "/v/*" || paths[1] != "/u/*" {
+		t.Fatalf("expected app links paths to include /v/* and /u/*, got %#v", paths)
 	}
 }
