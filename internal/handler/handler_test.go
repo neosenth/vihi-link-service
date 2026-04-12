@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"vihi-share-link-service/internal/config"
@@ -105,6 +106,59 @@ func TestSanitizePreviewAssetURL(t *testing.T) {
 				t.Fatalf("expected %q, got %q", tc.expected, got)
 			}
 		})
+	}
+}
+
+func TestPreviewAssetURLAppendsMediaTokenForConfiguredCDN(t *testing.T) {
+	h := New(&config.Config{
+		Share: config.ShareConfig{
+			BaseURL:                 "https://vihi.neosenth.com",
+			HomepageRedirectURL:     "https://neosenth.com",
+			RateLimitCreatePerMin:   100,
+			RateLimitRedirectPerMin: 100,
+			RateLimitPreviewPerMin:  100,
+			MaxCreateBodyBytes:      1024,
+		},
+		Media: config.MediaConfig{
+			CDNDomain:  "media.dev.vihi.neosenth.com",
+			AuthSecret: "test-media-secret",
+		},
+	}, nil, nil, nil, nil, nil, nil)
+
+	got := h.previewAssetURL(
+		"https://media.dev.vihi.neosenth.com/avatars/user/avatar.png",
+		"",
+	)
+
+	if !strings.HasPrefix(got, "https://media.dev.vihi.neosenth.com/avatars/user/avatar.png?") {
+		t.Fatalf("expected media url with token query, got %q", got)
+	}
+	if !strings.Contains(got, "token=") {
+		t.Fatalf("expected token query to be present, got %q", got)
+	}
+}
+
+func TestPreviewAssetURLDoesNotAppendTokenForNonMediaHosts(t *testing.T) {
+	h := New(&config.Config{
+		Share: config.ShareConfig{
+			BaseURL:                 "https://vihi.neosenth.com",
+			HomepageRedirectURL:     "https://neosenth.com",
+			RateLimitCreatePerMin:   100,
+			RateLimitRedirectPerMin: 100,
+			RateLimitPreviewPerMin:  100,
+			MaxCreateBodyBytes:      1024,
+		},
+		Media: config.MediaConfig{
+			CDNDomain:  "media.dev.vihi.neosenth.com",
+			AuthSecret: "test-media-secret",
+		},
+	}, nil, nil, nil, nil, nil, nil)
+
+	raw := "https://cdn.example.com/avatar.png"
+	got := h.previewAssetURL(raw, "")
+
+	if got != raw {
+		t.Fatalf("expected non-media host url to remain unchanged, got %q", got)
 	}
 }
 

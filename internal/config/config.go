@@ -21,6 +21,7 @@ type Config struct {
 	NATS         NATSConfig
 	Dependencies DependenciesConfig
 	Share        ShareConfig
+	Media        MediaConfig
 	AppLinks     AppLinksConfig
 }
 
@@ -92,6 +93,11 @@ type ShareConfig struct {
 	ValidateContentTimeout  time.Duration
 	PreviewCacheTTL         time.Duration
 	PreviewCacheStaleTTL    time.Duration
+}
+
+type MediaConfig struct {
+	CDNDomain  string
+	AuthSecret string
 }
 
 type AppLinksConfig struct {
@@ -173,6 +179,10 @@ func Load() (*Config, error) {
 			ValidateContentTimeout:  getEnvDuration("SHARE_VALIDATE_CONTENT_TIMEOUT", 8*time.Second),
 			PreviewCacheTTL:         getEnvDuration("SHARE_PREVIEW_CACHE_TTL", 5*time.Minute),
 			PreviewCacheStaleTTL:    getEnvDuration("SHARE_PREVIEW_CACHE_STALE_TTL", 30*time.Minute),
+		},
+		Media: MediaConfig{
+			CDNDomain:  getEnv("MEDIA_CDN_DOMAIN", ""),
+			AuthSecret: getEnv("MEDIA_CDN_AUTH_SECRET", ""),
 		},
 		AppLinks: AppLinksConfig{
 			AndroidPackageName:        getEnv("ANDROID_PACKAGE_NAME", ""),

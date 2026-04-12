@@ -563,42 +563,73 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
 	deepLink := h.buildOpenAppDeepLink(contentID)
 	storeFallbackURL := h.buildStoreFallbackURL(webURL, r.UserAgent())
 	fallbackThumbURL := h.buildPublicAssetURL("vihi-logo-280px.png")
+	creatorDisplayName := ""
+	creatorHandle := ""
 	title := "ViHi"
-	if preview.Creator != nil && preview.Creator.Username != "" {
-		title = "ViHi – " + html.EscapeString(preview.Creator.Username)
-	}
-	caption := html.EscapeString(preview.Caption)
-	thumb := html.EscapeString(sanitizePreviewAssetURL(preview.ThumbnailURL, fallbackThumbURL))
-	avatar := ""
-	creatorName := ""
 	if preview.Creator != nil {
-		avatar = html.EscapeString(sanitizePreviewAssetURL(preview.Creator.AvatarURL, ""))
-		creatorName = html.EscapeString(preview.Creator.Username)
+		creatorDisplayName = strings.TrimSpace(preview.Creator.DisplayName)
+		if creatorDisplayName == "" {
+			creatorDisplayName = strings.TrimSpace(preview.Creator.Username)
+		}
+		if preview.Creator.Username != "" {
+			creatorHandle = "@" + html.EscapeString(preview.Creator.Username)
+		}
+		if creatorDisplayName != "" {
+			title = "ViHi – " + html.EscapeString(creatorDisplayName)
+		}
+	}
+	if creatorHandle == "" {
+		creatorHandle = "Shared on ViHi"
+	}
+	captionText := strings.TrimSpace(preview.Caption)
+	if captionText == "" {
+		captionText = "Open this post in ViHi."
+	}
+	caption := html.EscapeString(captionText)
+	thumb := html.EscapeString(h.previewAssetURL(preview.ThumbnailURL, fallbackThumbURL))
+	avatar := ""
+	if preview.Creator != nil {
+		avatar = html.EscapeString(h.previewAssetURL(preview.Creator.AvatarURL, ""))
 	}
 	// Format counts for display (e.g. "1.2K" or plain number)
 	likeStr := formatCount(preview.LikeCount)
 	commentStr := formatCount(preview.CommentCount)
 	shareStr := formatCount(preview.ShareCount)
-	statsHTML := `<p class="stats">` + likeStr + " likes · " + commentStr + " comments · " + shareStr + " shares</p>"
+	statsHTML := `<div class="stats-row">` +
+		`<span class="stat-pill">` + likeStr + ` likes</span>` +
+		`<span class="stat-pill">` + commentStr + ` comments</span>` +
+		`<span class="stat-pill">` + shareStr + ` shares</span>` +
+		`</div>`
 	gigHTML := ""
 	if preview.Gig != nil {
 		gigTitle := html.EscapeString(preview.Gig.Title)
 		status := html.EscapeString(strings.TrimPrefix(preview.Gig.GigStatus, "GIG_STATUS_"))
 		currency := html.EscapeString(preview.Gig.Currency)
 		price := formatGigPrice(preview.Gig.EstimatedPrice, preview.Gig.AcceptedPrice, currency)
-		gigHTML = `<div style="margin:12px 0;padding:12px;border:1px solid #e5e7eb;border-radius:12px;text-align:left;background:#fafafa;">` +
-			`<p style="margin:0 0 4px;font-weight:600;color:#111;">` + gigTitle + `</p>` +
-			`<p style="margin:0;color:#4b5563;font-size:0.9rem;">Price: ` + price + `</p>` +
-			`<p style="margin:4px 0 0;color:#4b5563;font-size:0.9rem;">Status: ` + status + ` · Quotes: ` + fmt.Sprintf("%d", preview.Gig.QuoteCount) + `</p>` +
+		gigHTML = `<section class="gig-panel">` +
+			`<div class="gig-eyebrow">Service request</div>` +
+			`<p class="gig-title">` + gigTitle + `</p>` +
+			`<div class="gig-meta">` +
+			`<span>` + price + `</span>` +
+			`<span>` + status + `</span>` +
+			`<span>` + fmt.Sprintf("%d quotes", preview.Gig.QuoteCount) + `</span>` +
+			`</div>` +
 			`</div>`
 	}
 	creatorBlock := ""
-	if creatorName != "" || avatar != "" {
+	if creatorDisplayName != "" || creatorHandle != "" || avatar != "" {
 		avatarImg := ""
 		if avatar != "" {
-			avatarImg = `<img src="` + avatar + `" alt="" style="width:32px;height:32px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px;">`
+			avatarImg = `<img src="` + avatar + `" alt="" class="creator-avatar">`
 		}
-		creatorBlock = `<p style="margin:10px 0 12px;text-align:left;display:flex;align-items:center;">` + avatarImg + `<span style="font-weight:500;">` + creatorName + `</span></p>`
+		creatorBlock = `<div class="creator-row">` +
+			avatarImg +
+			`<div class="creator-copy">` +
+			`<div class="creator-label">Posted by</div>` +
+			`<div class="creator-name">` + html.EscapeString(creatorDisplayName) + `</div>` +
+			`<div class="creator-handle">` + creatorHandle + `</div>` +
+			`</div>` +
+			`</div>`
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	setHTMLSecurityHeaders(w)
@@ -622,33 +653,82 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
       margin: 0;
       min-height: 100vh;
       font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
-      background: #f5f7fb;
+      background:
+        linear-gradient(180deg, #fff7f1 0%, #f7f8fc 54%, #eef2f9 100%);
       color: #111827;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 20px 12px;
+      padding: 18px 12px;
     }
     .card {
       width: 100%;
-      max-width: 520px;
-      background: #ffffff;
-      border-radius: 18px;
-      box-shadow: 0 16px 40px rgba(2, 6, 23, 0.12);
+      max-width: 540px;
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.78);
+      border-radius: 28px;
+      box-shadow: 0 18px 48px rgba(15, 23, 42, 0.14);
       overflow: hidden;
+      backdrop-filter: blur(12px);
+    }
+    .hero {
+      padding: 18px 18px 0;
+      background:
+        linear-gradient(180deg, #15203b 0%, #0f172a 100%);
+    }
+    .hero-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 7px 12px;
+      border-radius: 999px;
+      background: rgba(242, 111, 51, 0.18);
+      color: #ff9b66;
+      font-size: 0.84rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+    .hero-handle {
+      color: rgba(255, 255, 255, 0.68);
+      font-size: 0.88rem;
+      font-weight: 600;
     }
     .thumb-link {
       position: relative;
-      display: block;
+      display: flex;
+      justify-content: center;
       cursor: pointer;
       text-decoration: none;
+      margin: 0 auto;
+      width: 100%;
+    }
+    .media-shell {
+      position: relative;
+      width: min(100%, 420px, calc(clamp(320px, calc(100vh - 290px), 700px) * 9 / 16));
+      aspect-ratio: 9 / 16;
+      border-radius: 26px;
+      overflow: hidden;
+      background: #0f172a;
+      box-shadow: 0 18px 40px rgba(2, 6, 23, 0.34);
     }
     .thumb {
       width: 100%;
+      height: 100%;
       display: block;
-      aspect-ratio: 9 / 16;
       object-fit: cover;
       background: #0f172a;
+    }
+    .thumb-sheen {
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(180deg, rgba(15, 23, 42, 0.12) 0%, rgba(15, 23, 42, 0.42) 100%);
     }
     .logo-overlay {
       position: absolute;
@@ -661,48 +741,153 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
       opacity: 0.96;
     }
     .content {
-      padding: 14px 14px 18px;
+      padding: 18px 18px 20px;
+    }
+    .creator-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 18px;
+      background: #fff5ef;
+      border: 1px solid #ffe1d2;
+    }
+    .creator-avatar {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      object-fit: cover;
+      flex-shrink: 0;
+      box-shadow: 0 8px 18px rgba(242, 111, 51, 0.2);
+    }
+    .creator-copy {
+      min-width: 0;
+    }
+    .creator-label {
+      color: #f26f33;
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .creator-name {
+      margin-top: 2px;
+      color: #111827;
+      font-size: 1rem;
+      font-weight: 800;
+      line-height: 1.2;
+    }
+    .creator-handle {
+      margin-top: 2px;
+      color: #64748b;
+      font-size: 0.88rem;
+      line-height: 1.2;
+    }
+    .headline {
+      margin: 16px 0 0;
+      color: #111827;
+      font-size: clamp(1.5rem, 2vw, 1.85rem);
+      line-height: 1.12;
+      font-weight: 900;
+      letter-spacing: -0.02em;
     }
     .caption {
-      margin: 0;
-      color: #1f2937;
-      font-size: 0.98rem;
-      line-height: 1.42;
-      text-align: left;
+      margin: 12px 0 0;
+      color: #475569;
+      font-size: 1rem;
+      line-height: 1.55;
       word-break: break-word;
     }
-    .stats {
-      margin: 10px 0 0;
-      color: #6b7280;
-      font-size: 0.9rem;
-      text-align: left;
+    .gig-panel {
+      margin-top: 16px;
+      padding: 14px 16px;
+      border-radius: 20px;
+      background: #f8fafc;
+      border: 1px solid #e5e7eb;
+    }
+    .gig-eyebrow {
+      color: #f26f33;
+      font-size: 0.76rem;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+    .gig-title {
+      margin: 8px 0 0;
+      color: #111827;
+      font-size: 1rem;
+      line-height: 1.35;
+      font-weight: 800;
+    }
+    .gig-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .gig-meta span,
+    .stat-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 34px;
+      padding: 0 12px;
+      border-radius: 999px;
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      color: #334155;
+      font-size: 0.84rem;
+      font-weight: 700;
+    }
+    .stats-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
     }
     .open-btn {
       display: block;
       width: 100%;
-      margin-top: 12px;
-      padding: 13px 16px;
-      border-radius: 12px;
+      margin-top: 18px;
+      padding: 15px 16px;
+      border-radius: 16px;
       text-decoration: none;
       text-align: center;
       font-weight: 700;
-      background: #111827;
+      background: #f26f33;
       color: #ffffff;
+      box-shadow: 0 14px 28px rgba(242, 111, 51, 0.28);
     }
     @media (max-width: 420px) {
-      .content { padding: 12px; }
-      .open-btn { padding: 12px 14px; }
+      body { padding: 12px 10px; }
+      .hero { padding: 14px 14px 0; }
+      .content { padding: 16px 14px 18px; }
+      .headline { font-size: 1.35rem; }
+      .open-btn { padding: 14px; }
+      .media-shell {
+        width: min(100%, calc(clamp(280px, calc(100vh - 260px), 620px) * 9 / 16));
+      }
     }
   </style>
 </head>
 <body>
   <main class="card">
-    <a class="thumb-link" href="` + html.EscapeString(deepLink) + `" data-open-vihi="1">
-      <img class="thumb" src="` + thumb + `" alt="Video thumbnail">
-      <img class="logo-overlay" src="/public/vihi-logo-280px.png" srcset="/public/vihi-logo-280px.png 1x, /public/vihi-logo-280px-2x.png 2x" alt="">
-    </a>
+    <section class="hero">
+      <div class="hero-top">
+        <span class="hero-badge">Video post</span>
+        <span class="hero-handle">` + creatorHandle + `</span>
+      </div>
+      <a class="thumb-link" href="` + html.EscapeString(deepLink) + `" data-open-vihi="1">
+        <div class="media-shell">
+          <img class="thumb" src="` + thumb + `" alt="Video thumbnail">
+          <div class="thumb-sheen"></div>
+          <img class="logo-overlay" src="/public/vihi-logo-280px.png" srcset="/public/vihi-logo-280px.png 1x, /public/vihi-logo-280px-2x.png 2x" alt="">
+        </div>
+      </a>
+    </section>
     <section class="content">
       ` + creatorBlock + `
+      <h1 class="headline">Watch this post in ViHi</h1>
       <p class="caption">` + caption + `</p>
       ` + gigHTML + `
       ` + statsHTML + `
@@ -777,7 +962,7 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
 		)
 	}
 	avatarURL := strings.TrimSpace(profile.AvatarURL)
-	avatarURL = sanitizePreviewAssetURL(avatarURL, h.buildPublicAssetURL("vihi-logo-280px.png"))
+	avatarURL = h.previewAssetURL(avatarURL, h.buildPublicAssetURL("vihi-logo-280px.png"))
 
 	title := "ViHi – " + html.EscapeString(displayName)
 	description := html.EscapeString(bio)
@@ -798,7 +983,7 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <meta name="theme-color" content="#f26f33">
-  <title>` + title + `</title>
+	<title>` + title + `</title>
   <meta property="og:title" content="` + title + `">
   <meta property="og:description" content="` + description + `">
   <meta property="og:image" content="` + avatar + `">
@@ -810,7 +995,8 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
       margin: 0;
       min-height: 100vh;
       font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
-      background: radial-gradient(circle at top, #fff4ec, #f5f7fb 52%);
+      background:
+        linear-gradient(180deg, #fff7f1 0%, #f7f8fc 54%, #eef2f9 100%);
       color: #111827;
       display: flex;
       align-items: center;
@@ -819,36 +1005,57 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
     }
     .card {
       width: 100%;
-      max-width: 520px;
-      background: #ffffff;
-      border-radius: 24px;
-      box-shadow: 0 16px 40px rgba(2, 6, 23, 0.12);
-      padding: 24px 20px;
+      max-width: 540px;
+      background: rgba(255, 255, 255, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.82);
+      border-radius: 28px;
+      box-shadow: 0 18px 48px rgba(15, 23, 42, 0.14);
+      padding: 22px 20px 20px;
       text-align: center;
+      backdrop-filter: blur(12px);
+    }
+    .hero {
+      border-radius: 24px;
+      padding: 22px 18px 18px;
+      background:
+        linear-gradient(180deg, #15203b 0%, #0f172a 100%);
+      color: #ffffff;
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,0.04);
     }
     .avatar {
-      width: 104px;
-      height: 104px;
+      width: 110px;
+      height: 110px;
       border-radius: 999px;
       object-fit: cover;
-      box-shadow: 0 12px 24px rgba(242, 111, 51, 0.18);
+      border: 4px solid rgba(255,255,255,0.9);
+      box-shadow: 0 16px 30px rgba(242, 111, 51, 0.24);
     }
     .username {
-      margin: 8px 0 0;
-      color: #f26f33;
-      font-weight: 700;
+      margin: 12px 0 0;
+      color: #ff9b66;
+      font-weight: 800;
+      font-size: 0.96rem;
     }
     .name {
-      margin: 12px 0 0;
-      font-size: 1.5rem;
+      margin: 10px 0 0;
+      font-size: clamp(1.8rem, 3vw, 2.25rem);
       font-weight: 800;
-      color: #111827;
+      color: #ffffff;
+      letter-spacing: -0.03em;
     }
     .bio {
-      margin: 10px 0 0;
-      color: #4b5563;
+      margin: 12px auto 0;
+      max-width: 34ch;
+      color: rgba(255,255,255,0.78);
       line-height: 1.5;
       word-break: break-word;
+      font-size: 0.98rem;
+    }
+    .summary-line {
+      margin: 16px 0 0;
+      color: rgba(255,255,255,0.84);
+      font-size: 1rem;
+      font-weight: 600;
     }
     .stats {
       display: grid;
@@ -857,42 +1064,56 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
       margin-top: 18px;
     }
     .stat {
-      padding: 12px 10px;
+      padding: 14px 10px;
       border-radius: 16px;
       background: #f8fafc;
       border: 1px solid #e5e7eb;
     }
     .stat strong {
       display: block;
-      font-size: 1rem;
+      font-size: 1.6rem;
       color: #111827;
+      line-height: 1;
     }
     .stat span {
       display: block;
-      margin-top: 4px;
-      font-size: 0.82rem;
+      margin-top: 8px;
+      font-size: 0.84rem;
       color: #6b7280;
     }
     .open-btn {
       display: block;
       width: 100%;
       margin-top: 18px;
-      padding: 14px 16px;
-      border-radius: 14px;
+      padding: 15px 16px;
+      border-radius: 16px;
       text-decoration: none;
       text-align: center;
       font-weight: 700;
-      background: #111827;
+      background: #f26f33;
       color: #ffffff;
+      box-shadow: 0 14px 28px rgba(242, 111, 51, 0.28);
+    }
+    @media (max-width: 460px) {
+      body { padding: 14px 10px; }
+      .card { padding: 14px 14px 16px; }
+      .hero { padding: 18px 14px 16px; border-radius: 20px; }
+      .avatar { width: 92px; height: 92px; }
+      .name { font-size: 1.65rem; }
+      .stats { gap: 8px; }
+      .stat strong { font-size: 1.35rem; }
     }
   </style>
 </head>
 <body>
   <main class="card">
-    <img class="avatar" src="` + avatar + `" alt="">
-    <p class="username">@` + usernameText + `</p>
-    <p class="name">` + html.EscapeString(displayName) + `</p>
-    <p class="bio">` + description + `</p>
+    <section class="hero">
+      <img class="avatar" src="` + avatar + `" alt="">
+      <p class="username">@` + usernameText + `</p>
+      <p class="name">` + html.EscapeString(displayName) + `</p>
+      <p class="bio">` + description + `</p>
+      <p class="summary-line">` + followers + ` followers · ` + rating + ` rating · ` + html.EscapeString(fmt.Sprintf("%d", profile.GigsCount)) + ` gigs</p>
+    </section>
     <section class="stats">
       <div class="stat"><strong>` + followers + `</strong><span>Followers</span></div>
       <div class="stat"><strong>` + rating + `</strong><span>` + totalRatings + `</span></div>
