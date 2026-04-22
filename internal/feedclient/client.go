@@ -45,7 +45,7 @@ type FeedItem struct {
 	Creator          *CreatorSummary `json:"creator"`
 	HlsURL           string          `json:"hls_url"`
 	ThumbnailURL     string          `json:"thumbnail_url"`
-	Caption          string          `json:"caption"`
+	Body             string          `json:"body"`
 	ViewCount        int64           `json:"view_count"`
 	LikeCount        int64           `json:"like_count"`
 	CommentCount     int64           `json:"comment_count"`
@@ -112,7 +112,7 @@ func (c *Client) GetFeedItemByContentID(ctx context.Context, contentID string) (
 		CreatorID:        v.CreatorId,
 		HlsURL:           v.GetHlsUrl(),
 		ThumbnailURL:     v.GetThumbnailUrl(),
-		Caption:          v.GetCaption(),
+		Body:             localizedText(v.GetBody()),
 		ViewCount:        v.ViewCount,
 		LikeCount:        v.LikeCount,
 		CommentCount:     v.CommentCount,
@@ -130,7 +130,7 @@ func (c *Client) GetFeedItemByContentID(ctx context.Context, contentID string) (
 	if v.Gig != nil {
 		out.Gig = &GigSummary{
 			GigID:          v.Gig.GigId,
-			Title:          v.Gig.Title,
+			Title:          localizedText(v.Gig.Title),
 			EstimatedPrice: v.Gig.GetEstimatedPrice(),
 			AcceptedPrice:  v.Gig.GetAcceptedPrice(),
 			Currency:       v.Gig.Currency,
@@ -142,6 +142,19 @@ func (c *Client) GetFeedItemByContentID(ctx context.Context, contentID string) (
 		}
 	}
 	return out, nil
+}
+
+func localizedText(text interface {
+	GetDisplayText() string
+	GetSourceText() string
+}) string {
+	if text == nil {
+		return ""
+	}
+	if display := strings.TrimSpace(text.GetDisplayText()); display != "" {
+		return display
+	}
+	return strings.TrimSpace(text.GetSourceText())
 }
 
 func (c *Client) SetCircuitBreaker(failureThreshold int, cooldown time.Duration) {

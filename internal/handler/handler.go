@@ -655,7 +655,7 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
 	if creatorHandle == "" {
 		creatorHandle = "Shared on ViHi"
 	}
-	captionText := strings.TrimSpace(preview.Caption)
+	captionText := strings.TrimSpace(preview.Body)
 	if captionText == "" {
 		captionText = "Open this post in ViHi."
 	}
