@@ -5,21 +5,26 @@ BEGIN
         CREATE EXTENSION IF NOT EXISTS pgcrypto;
     ELSE
         IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pgcrypto') THEN
-            RAISE NOTICE 'Extension "pgcrypto" not found and user % does not have permissions to create it.', current_user;
+            RAISE EXCEPTION 'Extension "pgcrypto" is required before running share-link init schema as user %.', current_user;
         END IF;
     END IF;
 END $$;
 
 CREATE TABLE IF NOT EXISTS share_links (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    content_id UUID NOT NULL,
+    content_id UUID,
+    target_type VARCHAR(16) NOT NULL,
+    target_id VARCHAR(64) NOT NULL,
     code VARCHAR(32) NOT NULL UNIQUE,
     created_by_user_id UUID,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT share_links_target_type_check
+        CHECK (target_type IN ('content', 'profile'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_share_links_code ON share_links(code);
 CREATE INDEX IF NOT EXISTS idx_share_links_content_id ON share_links(content_id);
+CREATE INDEX IF NOT EXISTS idx_share_links_target ON share_links(target_type, target_id);
 
 -- Click events for analytics (minimal PII; consider retention policy)
 CREATE TABLE IF NOT EXISTS share_link_clicks (
