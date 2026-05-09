@@ -1842,7 +1842,8 @@ func (h *Handler) serveAssetLinks(w http.ResponseWriter) {
 
 // iOS App Links: https://developer.apple.com/documentation/xcode/supporting-associated-domains
 type appleAppSiteAssociation struct {
-	AppLinks appleAppLinks `json:"applinks"`
+	AppLinks       appleAppLinks       `json:"applinks"`
+	WebCredentials appleWebCredentials `json:"webcredentials"`
 }
 type appleAppLinks struct {
 	Apps    []interface{}        `json:"apps"`
@@ -1852,17 +1853,23 @@ type appleAppLinkDetail struct {
 	AppID string   `json:"appID"`
 	Paths []string `json:"paths"`
 }
+type appleWebCredentials struct {
+	Apps []string `json:"apps"`
+}
 
 func (h *Handler) serveAppleAppSiteAssociation(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	payload := appleAppSiteAssociation{
-		AppLinks: appleAppLinks{Apps: []interface{}{}},
+		AppLinks:       appleAppLinks{Apps: []interface{}{}},
+		WebCredentials: appleWebCredentials{Apps: []string{}},
 	}
 	if h.cfg.AppLinks.AppleTeamID != "" && h.cfg.AppLinks.AppleBundleID != "" {
+		appID := h.cfg.AppLinks.AppleTeamID + "." + h.cfg.AppLinks.AppleBundleID
 		payload.AppLinks.Details = []appleAppLinkDetail{{
-			AppID: h.cfg.AppLinks.AppleTeamID + "." + h.cfg.AppLinks.AppleBundleID,
+			AppID: appID,
 			Paths: []string{"/v/*", "/u/*", "/s/*"},
 		}}
+		payload.WebCredentials.Apps = []string{appID}
 	}
 	if err := json.NewEncoder(w).Encode(payload); err != nil {
 		slog.Warn("serve apple-app-site-association encode", "error", err)

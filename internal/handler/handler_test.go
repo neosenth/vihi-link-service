@@ -210,6 +210,9 @@ func TestAppleAppSiteAssociationIncludesProfilePaths(t *testing.T) {
 	if len(paths) != 3 || paths[0] != "/v/*" || paths[1] != "/u/*" || paths[2] != "/s/*" {
 		t.Fatalf("expected app links paths to include /v/*, /u/*, and /s/*, got %#v", paths)
 	}
+	if len(payload.WebCredentials.Apps) != 1 || payload.WebCredentials.Apps[0] != "TEAM123.com.neosenth.vihi" {
+		t.Fatalf("expected webcredentials apps to include the app id, got %#v", payload.WebCredentials.Apps)
+	}
 }
 
 func TestResolveShortLinkTargetForContentUsesCanonicalPaths(t *testing.T) {
