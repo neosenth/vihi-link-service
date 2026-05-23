@@ -25,9 +25,9 @@ func TestValidateRequiresExplicitShareDependenciesInCluster(t *testing.T) {
 			Durable:              "share-link-service",
 		},
 		Dependencies: DependenciesConfig{
-			FeedServiceURL:         "http://localhost:8007",
-			UserServiceURL:         "http://localhost:8001",
-			ShareCreateAuthEnabled: true,
+			FeedServiceURL:              "http://localhost:8007",
+			UserServiceURL:              "http://localhost:8001",
+			ShareCreateAuthEnabled:      true,
 			FeedCircuitFailureThreshold: 1,
 		},
 		Redis: RedisConfig{Mode: "standalone", Addr: "redis:6379"},

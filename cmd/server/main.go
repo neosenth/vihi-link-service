@@ -18,6 +18,7 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 
+	"vihi-share-link-service/internal/accountdeletion"
 	"vihi-share-link-service/internal/config"
 	"vihi-share-link-service/internal/events"
 	"vihi-share-link-service/internal/feedclient"
@@ -66,6 +67,22 @@ func main() {
 	userInvalidations := events.NewInvalidationConsumer(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectUserEvents, cfg.NATS.Durable, cache)
 	userInvalidations.Start()
 	defer userInvalidations.Stop()
+	deletionWorkerCtx, deletionWorkerCancel := context.WithCancel(context.Background())
+	defer deletionWorkerCancel()
+	deletionWorker := accountdeletion.NewWorker(pool, cache, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectUserEvents)
+	if err := deletionWorker.Start(deletionWorkerCtx); err != nil {
+		slog.Warn("Account deletion worker disabled", "error", err)
+	} else {
+		defer deletionWorker.Stop()
+		slog.Info("Account deletion worker started")
+	}
+	contentTombstoneWorker := accountdeletion.NewContentTombstoneWorker(pool, cache, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectContentEvents)
+	if err := contentTombstoneWorker.Start(deletionWorkerCtx); err != nil {
+		slog.Warn("Content tombstone share-link cleanup worker disabled", "error", err)
+	} else {
+		defer contentTombstoneWorker.Stop()
+		slog.Info("Content tombstone share-link cleanup worker started")
+	}
 	metricsCollector := metrics.New()
 	var userClient *userclient.Client
 	if cfg.Dependencies.UserServiceURL != "" {
