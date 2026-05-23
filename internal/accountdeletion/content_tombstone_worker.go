@@ -3,6 +3,7 @@ package accountdeletion
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -15,7 +16,10 @@ import (
 	"vihi-share-link-service/internal/previewcache"
 )
 
-const eventTypeContentTombstoned = "content.tombstoned"
+const (
+	eventTypeContentTombstoned = "content.tombstoned"
+	contentEventsStream        = "CONTENT_EVENTS"
+)
 
 type ContentTombstoneWorker struct {
 	pool    *pgxpool.Pool
@@ -52,20 +56,14 @@ func (w *ContentTombstoneWorker) Start(ctx context.Context) error {
 		nc.Close()
 		return fmt.Errorf("jetstream: %w", err)
 	}
-	sub, err := js.Subscribe(w.subject, func(msg *nats.Msg) {
-		if err := w.handleMessage(ctx, msg); err != nil {
-			slog.Error("content tombstone share-link cleanup failed", "error", err)
-			_ = msg.Nak()
-			return
-		}
-		_ = msg.Ack()
-	}, nats.Durable(w.durable), nats.ManualAck(), nats.DeliverNew(), nats.AckWait(30*time.Second))
+	sub, err := js.PullSubscribe(w.subject, w.durable, nats.BindStream(contentEventsStream), nats.ManualAck())
 	if err != nil {
 		nc.Close()
 		return fmt.Errorf("subscribe: %w", err)
 	}
 	w.nc = nc
 	w.sub = sub
+	go w.run(ctx)
 	go func() {
 		<-ctx.Done()
 		w.Stop()
@@ -79,6 +77,39 @@ func (w *ContentTombstoneWorker) Stop() {
 	}
 	if w.nc != nil {
 		w.nc.Close()
+	}
+}
+
+func (w *ContentTombstoneWorker) run(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+		fetchCtx, cancel := context.WithTimeout(ctx, time.Second)
+		msgs, err := w.sub.Fetch(1, nats.Context(fetchCtx))
+		cancel()
+		if err != nil {
+			if errors.Is(err, nats.ErrTimeout) || strings.Contains(err.Error(), "timeout") {
+				continue
+			}
+			slog.Error("content tombstone fetch failed", "error", err)
+			time.Sleep(time.Second)
+			continue
+		}
+		for _, msg := range msgs {
+			done := make(chan struct{})
+			go keepMessageInProgress(ctx, msg, done)
+			err := w.handleMessage(ctx, msg)
+			close(done)
+			if err != nil {
+				slog.Error("content tombstone share-link cleanup failed", "error", err)
+				_ = msg.Nak()
+				continue
+			}
+			_ = msg.Ack()
+		}
 	}
 }
 
