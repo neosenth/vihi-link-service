@@ -149,7 +149,7 @@ func streamForSubject(subject string) (string, error) {
 	case "vihi.user.events.v1", "vihi.chat.events.v1":
 		return "USER_CHAT_EVENTS", nil
 	case "vihi.share.events.v1":
-		return "GIG_SHARE_EVENTS", nil
+		return "SHARE_EVENTS", nil
 	default:
 		return "", fmt.Errorf("unknown stream for subject %q", subject)
 	}
