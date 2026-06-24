@@ -674,22 +674,6 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
 		`<span class="stat-pill">` + commentStr + ` comments</span>` +
 		`<span class="stat-pill">` + shareStr + ` shares</span>` +
 		`</div>`
-	gigHTML := ""
-	if preview.Gig != nil {
-		gigTitle := html.EscapeString(preview.Gig.Title)
-		status := html.EscapeString(strings.TrimPrefix(preview.Gig.GigStatus, "GIG_STATUS_"))
-		currency := html.EscapeString(preview.Gig.Currency)
-		price := formatGigPrice(preview.Gig.EstimatedPrice, preview.Gig.AcceptedPrice, currency)
-		gigHTML = `<section class="gig-panel">` +
-			`<div class="gig-eyebrow">Service request</div>` +
-			`<p class="gig-title">` + gigTitle + `</p>` +
-			`<div class="gig-meta">` +
-			`<span>` + price + `</span>` +
-			`<span>` + status + `</span>` +
-			`<span>` + fmt.Sprintf("%d quotes", preview.Gig.QuoteCount) + `</span>` +
-			`</div>` +
-			`</div>`
-	}
 	creatorBlock := ""
 	if creatorDisplayName != "" || creatorHandle != "" || avatar != "" {
 		avatarImg := ""
@@ -1041,7 +1025,6 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
       ` + creatorBlock + `
       <h1 class="headline">Watch this post in ViHi</h1>
       <p class="caption">` + caption + `</p>
-      ` + gigHTML + `
       ` + statsHTML + `
 	      <a class="open-btn" href="` + openTargetURL + `" data-open-vihi="1">Open in ViHi</a>
 	    </section>
@@ -1515,20 +1498,6 @@ func formatCount(n int64) string {
 		return fmt.Sprintf("%.1fK", float64(n)/1_000)
 	}
 	return fmt.Sprintf("%d", n)
-}
-
-func formatGigPrice(estimated, accepted int64, currency string) string {
-	c := strings.TrimSpace(currency)
-	if c == "" {
-		c = "INR"
-	}
-	if estimated <= 0 && accepted <= 0 {
-		return "Negotiable"
-	}
-	if accepted > 0 {
-		return fmt.Sprintf("%s %d", c, accepted)
-	}
-	return fmt.Sprintf("%s %d", c, estimated)
 }
 
 type resolvedShortLinkTarget struct {

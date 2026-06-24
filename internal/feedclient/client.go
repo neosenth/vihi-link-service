@@ -13,7 +13,6 @@ import (
 	"connectrpc.com/connect"
 	feedv1 "git.xsenth.com/neosenth/vihi-gen-go/feed/v1"
 	"git.xsenth.com/neosenth/vihi-gen-go/feed/v1/feedv1connect"
-	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 	"golang.org/x/net/http2"
 )
 
@@ -22,19 +21,6 @@ type CreatorSummary struct {
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
 	AvatarURL   string `json:"avatar_url"`
-}
-
-type GigSummary struct {
-	GigID          string `json:"gig_id"`
-	Title          string `json:"title"`
-	EstimatedPrice int64  `json:"estimated_price"`
-	AcceptedPrice  int64  `json:"accepted_price"`
-	Currency       string `json:"currency"`
-	GigStatus      string `json:"gig_status"`
-	QuoteCount     int32  `json:"quote_count"`
-	GigType        string `json:"gig_type"`
-	LocationName   string `json:"location_name"`
-	Urgency        string `json:"urgency"`
 }
 
 // FeedItem represents canonical feed-item payload from feed-service ConnectRPC.
@@ -51,7 +37,6 @@ type FeedItem struct {
 	CommentCount     int64           `json:"comment_count"`
 	ShareCount       int64           `json:"share_count"`
 	BookmarkCount    int64           `json:"bookmark_count"`
-	Gig              *GigSummary     `json:"gig"`
 }
 
 type Client struct {
@@ -125,20 +110,6 @@ func (c *Client) GetFeedItemByContentID(ctx context.Context, contentID string) (
 			Username:    v.Creator.Username,
 			DisplayName: v.Creator.DisplayName,
 			AvatarURL:   v.Creator.AvatarUrl,
-		}
-	}
-	if v.Gig != nil {
-		out.Gig = &GigSummary{
-			GigID:          v.Gig.GigId,
-			Title:          localizedText(v.Gig.Title),
-			EstimatedPrice: v.Gig.GetEstimatedPrice(),
-			AcceptedPrice:  v.Gig.GetAcceptedPrice(),
-			Currency:       v.Gig.Currency,
-			GigStatus:      v.Gig.GigStatus,
-			QuoteCount:     v.Gig.QuoteCount,
-			GigType:        gigTypeString(v.Gig.GetGigType()),
-			LocationName:   v.Gig.LocationName,
-			Urgency:        gigUrgencyString(v.Gig.GetUrgency()),
 		}
 	}
 	return out, nil
@@ -232,28 +203,3 @@ func (c *Client) GetSharePreviewWithRetry(ctx context.Context, contentID string,
 	return nil, nil
 }
 
-func gigUrgencyString(value gigv1.GigUrgency) string {
-	switch value {
-	case gigv1.GigUrgency_GIG_URGENCY_REGULAR:
-		return "regular"
-	case gigv1.GigUrgency_GIG_URGENCY_HIGH_PRIORITY:
-		return "high_priority"
-	case gigv1.GigUrgency_GIG_URGENCY_URGENT:
-		return "urgent"
-	default:
-		return ""
-	}
-}
-
-func gigTypeString(value gigv1.GigType) string {
-	switch value {
-	case gigv1.GigType_GIG_TYPE_ONSITE:
-		return "onsite"
-	case gigv1.GigType_GIG_TYPE_REMOTE:
-		return "remote"
-	case gigv1.GigType_GIG_TYPE_HYBRID:
-		return "hybrid"
-	default:
-		return ""
-	}
-}
