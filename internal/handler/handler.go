@@ -856,34 +856,34 @@ func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, co
       line-height: 1.55;
       word-break: break-word;
     }
-    .gig-panel {
+    .service-panel {
       margin-top: 16px;
       padding: 14px 16px;
       border-radius: 20px;
       background: #f8fafc;
       border: 1px solid #e5e7eb;
     }
-    .gig-eyebrow {
+    .service-eyebrow {
       color: #f26f33;
       font-size: 0.76rem;
       font-weight: 800;
       letter-spacing: 0.05em;
       text-transform: uppercase;
     }
-    .gig-title {
+    .service-title {
       margin: 8px 0 0;
       color: #111827;
       font-size: 1rem;
       line-height: 1.35;
       font-weight: 800;
     }
-    .gig-meta {
+    .service-meta {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
       margin-top: 12px;
     }
-    .gig-meta span,
+    .service-meta span,
     .stat-pill {
       display: inline-flex;
       align-items: center;
@@ -1121,10 +1121,10 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
 	}
 	bio := strings.TrimSpace(profile.Bio)
 	summaryText := fmt.Sprintf(
-		"%s followers · %.1f rating · %d gigs",
+		"%s followers · %.1f rating · %d services",
 		formatCount(profile.FollowerCount),
 		profile.AvgRating,
-		profile.GigsCount,
+		profile.ServicesCount,
 	)
 	metaDescription := bio
 	if metaDescription == "" {
@@ -1144,7 +1144,7 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
 	followers := html.EscapeString(formatCount(profile.FollowerCount))
 	rating := html.EscapeString(fmt.Sprintf("%.1f", profile.AvgRating))
 	totalRatings := html.EscapeString(fmt.Sprintf("%d ratings", profile.TotalRatings))
-	gigsCountLabel := html.EscapeString(fmt.Sprintf("%d gigs", profile.GigsCount))
+	servicesCountLabel := html.EscapeString(fmt.Sprintf("%d services", profile.ServicesCount))
 	openTargetURL := html.EscapeString(h.buildPreviewOpenTargetURL(deepLink, storeFallbackURL, r.UserAgent()))
 	shouldAttemptDeepLink := h.shouldAttemptPreviewDeepLink(r.UserAgent())
 	desktopInstallModalHTML := h.buildDesktopInstallModalHTML()
@@ -1371,7 +1371,7 @@ func (h *Handler) serveProfilePreview(w http.ResponseWriter, r *http.Request, us
 	    <section class="stats">
 	      <div class="stat"><strong>` + followers + `</strong><span>Followers</span></div>
 	      <div class="stat"><strong>` + rating + `</strong><span>` + totalRatings + `</span></div>
-	      <div class="stat"><strong>` + html.EscapeString(fmt.Sprintf("%d", profile.GigsCount)) + `</strong><span>` + gigsCountLabel + `</span></div>
+	      <div class="stat"><strong>` + html.EscapeString(fmt.Sprintf("%d", profile.ServicesCount)) + `</strong><span>` + servicesCountLabel + `</span></div>
 	    </section>
 	    <a class="open-btn" href="` + openTargetURL + `" data-open-vihi="1">Open in ViHi</a>
 	  </main>

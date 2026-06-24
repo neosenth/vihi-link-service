@@ -1,7 +1,7 @@
 connectrpc.com/connect v1.20.0 h1:6TNDAB+WeNd2uolWNlYczB5E0KNNaVMNUEx8JEUsPmQ=
 connectrpc.com/connect v1.20.0/go.mod h1:A2ygJrukXwWy32vkCAAHNVguZrqZ+jeZ9rGRnGR4dN4=
-git.xsenth.com/neosenth/vihi-gen-go v0.0.193 h1:HsLn/2vt2/D7EhIKt4HIDFSo9Juf98iwtEm9bihEUds=
-git.xsenth.com/neosenth/vihi-gen-go v0.0.193/go.mod h1:Tv+UubQXcT2nXmIVq/Xo7QwLOTJq45eNUyTz5MRcyfc=
+git.xsenth.com/neosenth/vihi-gen-go v0.0.195 h1:vj1zoduEYW7EdDU5k39fAKldhFAFMkaxrszXzJwqnwk=
+git.xsenth.com/neosenth/vihi-gen-go v0.0.195/go.mod h1:Tv+UubQXcT2nXmIVq/Xo7QwLOTJq45eNUyTz5MRcyfc=
 github.com/bsm/ginkgo/v2 v2.12.0 h1:Ny8MWAHyOepLGlLKYmXG4IEkioBysk6GpaRTLC8zwWs=
 github.com/bsm/ginkgo/v2 v2.12.0/go.mod h1:SwYbGRRDovPVboqFv0tPTcG1sN61LM1Z4ARdbAV9g4c=
 github.com/bsm/gomega v1.27.10 h1:yeMWxP2pV2fG3FgAODIY8EiRE3dy0aeFYt4l7wh6yKA=
