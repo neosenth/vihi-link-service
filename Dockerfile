@@ -58,7 +58,7 @@ RUN chown -R vihi:vihi /app
 # Switch to non-root user
 USER vihi
 
-# Expose port (share-link-service default)
+# Expose port (link-service default)
 EXPOSE 8010
 
 # Health check

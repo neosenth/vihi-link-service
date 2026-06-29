@@ -76,7 +76,7 @@ func (c *Client) GetFeedItemByContentID(ctx context.Context, contentID string) (
 		return nil, err
 	}
 	req := connect.NewRequest(&feedv1.GetFeedItemByContentIdRequest{ContentId: contentID})
-	req.Header().Set("X-Service-Name", "share-link-service")
+	req.Header().Set("X-Service-Name", "link-service")
 	resp, err := c.client.GetFeedItemByContentId(ctx, req)
 	if err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {

@@ -7,8 +7,8 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"vihi-share-link-service/internal/feedclient"
-	"vihi-share-link-service/internal/userclient"
+	"vihi-link-service/internal/feedclient"
+	"vihi-link-service/internal/userclient"
 )
 
 type Cache struct {

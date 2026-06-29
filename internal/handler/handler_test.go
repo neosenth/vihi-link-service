@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"vihi-share-link-service/internal/config"
-	"vihi-share-link-service/internal/repository"
+	"vihi-link-service/internal/config"
+	"vihi-link-service/internal/repository"
 )
 
 func newTestHandler() *Handler {

@@ -18,15 +18,15 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 
-	"vihi-share-link-service/internal/accountdeletion"
-	"vihi-share-link-service/internal/config"
-	"vihi-share-link-service/internal/events"
-	"vihi-share-link-service/internal/feedclient"
-	"vihi-share-link-service/internal/handler"
-	"vihi-share-link-service/internal/metrics"
-	"vihi-share-link-service/internal/previewcache"
-	"vihi-share-link-service/internal/repository"
-	"vihi-share-link-service/internal/userclient"
+	"vihi-link-service/internal/accountdeletion"
+	"vihi-link-service/internal/config"
+	"vihi-link-service/internal/events"
+	"vihi-link-service/internal/feedclient"
+	"vihi-link-service/internal/handler"
+	"vihi-link-service/internal/metrics"
+	"vihi-link-service/internal/previewcache"
+	"vihi-link-service/internal/repository"
+	"vihi-link-service/internal/userclient"
 )
 
 func main() {
@@ -126,7 +126,7 @@ func main() {
 		MaxHeaderBytes:    cfg.Service.MaxHeaderBytes,
 	}
 
-	slog.Info("Starting vihi-share-link-service", "addr", addr, "base_url", cfg.Share.BaseURL)
+	slog.Info("Starting vihi-link-service", "addr", addr, "base_url", cfg.Share.BaseURL)
 
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {

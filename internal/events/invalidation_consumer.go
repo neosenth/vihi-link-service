@@ -10,7 +10,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
-	"vihi-share-link-service/internal/previewcache"
+	"vihi-link-service/internal/previewcache"
 )
 
 type InvalidationConsumer struct {
@@ -33,7 +33,7 @@ func NewInvalidationConsumer(servers []string, authToken, subjectEvents, durable
 	if natsServers == "" || strings.TrimSpace(authToken) == "" {
 		return &InvalidationConsumer{}
 	}
-	nc, err := nats.Connect(natsServers, nats.Token(authToken), nats.Name("vihi-share-link-cache-invalidator"))
+	nc, err := nats.Connect(natsServers, nats.Token(authToken), nats.Name("vihi-link-cache-invalidator"))
 	if err != nil {
 		slog.Warn("cache invalidator NATS connect failed", "error", err)
 		return &InvalidationConsumer{}

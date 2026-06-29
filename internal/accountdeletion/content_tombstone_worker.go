@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 
-	"vihi-share-link-service/internal/previewcache"
+	"vihi-link-service/internal/previewcache"
 )
 
 const (
@@ -39,7 +39,7 @@ func NewContentTombstoneWorker(pool *pgxpool.Pool, cache *previewcache.Cache, se
 		servers: servers,
 		token:   token,
 		subject: subject,
-		durable: "vihi-share-link-service-content-tombstone-cleanup",
+		durable: "vihi-link-service-content-tombstone-cleanup",
 	}
 }
 
@@ -47,7 +47,7 @@ func (w *ContentTombstoneWorker) Start(ctx context.Context) error {
 	if w == nil || w.pool == nil || len(w.servers) == 0 || strings.TrimSpace(w.token) == "" || strings.TrimSpace(w.subject) == "" {
 		return nil
 	}
-	nc, err := nats.Connect(strings.Join(w.servers, ","), nats.Token(w.token), nats.Name("vihi-share-link-service-content-tombstone-cleanup"))
+	nc, err := nats.Connect(strings.Join(w.servers, ","), nats.Token(w.token), nats.Name("vihi-link-service-content-tombstone-cleanup"))
 	if err != nil {
 		return fmt.Errorf("connect nats: %w", err)
 	}

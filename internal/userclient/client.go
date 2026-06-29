@@ -13,7 +13,7 @@ import (
 )
 
 const serviceNameHeader = "X-Service-Name"
-const serviceName = "share-link-service"
+const serviceName = "link-service"
 
 type ValidateTokenResult struct {
 	UserID   string

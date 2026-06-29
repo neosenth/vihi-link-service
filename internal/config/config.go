@@ -117,7 +117,7 @@ func Load() (*Config, error) {
 	}
 	cfg := &Config{
 		Service: ServiceConfig{
-			Name:              getEnv("SERVICE_NAME", "vihi-share-link-service"),
+			Name:              getEnv("SERVICE_NAME", "vihi-link-service"),
 			Host:              getEnv("SERVICE_HOST", "0.0.0.0"),
 			Port:              getEnvInt("SERVICE_PORT", 8010),
 			LogLevel:          getEnv("LOG_LEVEL", "info"),
@@ -154,7 +154,7 @@ func Load() (*Config, error) {
 		NATS: NATSConfig{
 			Servers:              getEnvSlice("NATS_SERVERS", []string{}),
 			AuthToken:            getEnv("NATS_AUTH_TOKEN", ""),
-			Durable:              getEnv("NATS_DURABLE", "share-link-service"),
+			Durable:              getEnv("NATS_DURABLE", "link-service"),
 			SubjectEvents:        getEnv("NATS_SUBJECT_EVENTS", "vihi.share.events.v1"),
 			SubjectContentEvents: getEnv("NATS_SUBJECT_CONTENT_EVENTS", "vihi.content.events.v1"),
 			SubjectUserEvents:    getEnv("NATS_SUBJECT_USER_EVENTS", "vihi.user.events.v1"),

@@ -22,7 +22,7 @@ func TestValidateRequiresExplicitShareDependenciesInCluster(t *testing.T) {
 		NATS: NATSConfig{
 			SubjectEvents:        "vihi.share.events.v1",
 			SubjectContentEvents: "vihi.content.events.v1",
-			Durable:              "share-link-service",
+			Durable:              "link-service",
 		},
 		Dependencies: DependenciesConfig{
 			FeedServiceURL:              "http://localhost:8007",
@@ -44,7 +44,7 @@ func TestValidateAllowsClusterShareDependencies(t *testing.T) {
 	t.Setenv("USER_SERVICE_URL", "http://user-service:8001")
 	t.Setenv("NATS_SUBJECT_EVENTS", "vihi.share.events.v1")
 	t.Setenv("NATS_SUBJECT_CONTENT_EVENTS", "vihi.content.events.v1")
-	t.Setenv("NATS_DURABLE", "share-link-service")
+	t.Setenv("NATS_DURABLE", "link-service")
 
 	cfg := &Config{
 		Service:  ServiceConfig{Port: 8010, MaxHeaderBytes: 1 << 20},
@@ -58,7 +58,7 @@ func TestValidateAllowsClusterShareDependencies(t *testing.T) {
 		NATS: NATSConfig{
 			SubjectEvents:        "vihi.share.events.v1",
 			SubjectContentEvents: "vihi.content.events.v1",
-			Durable:              "share-link-service",
+			Durable:              "link-service",
 		},
 		Dependencies: DependenciesConfig{
 			FeedServiceURL:              "http://feed-service:8007",

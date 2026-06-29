@@ -1,4 +1,4 @@
-# vihi-share-link-service
+# vihi-link-service
 
 HTTP service for short share links, click stats, and web preview at the share domain (vihi.neosenth.com). Used by the content sharing feature.
 
@@ -36,8 +36,8 @@ Run migrations before first start (e.g. `migrations/000001_initial_schema.up.sql
 
 ## Deploy
 
-- Build image and push to your registry (e.g. `vihi-share-link-service:v0.0.x`).
-- Ensure ExternalSecret store has `vihi-share-link-service-secrets-source` with `DB_USER` and `DB_PASSWORD`.
+- Build image and push to your registry (e.g. `vihi-link-service:v0.0.x`).
+- Ensure ExternalSecret store has `vihi-link-service-secrets-source` with `DB_USER` and `DB_PASSWORD`.
 - Optional App Links: `APPLINKS_ANDROID_PACKAGE_NAME`, `APPLINKS_ANDROID_SHA256_FINGERPRINTS`, `APPLINKS_APPLE_TEAM_ID`, `APPLINKS_APPLE_BUNDLE_ID` (for config fallback when `public/well-known/assetlinks.json` is missing).
 - Route share domain(s) to this service via Envoy Gateway HTTPRoute. Keep GET routes public; protect POST `/api/short-links` with gateway auth plus bearer validation.
 

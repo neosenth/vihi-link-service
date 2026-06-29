@@ -13,13 +13,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 
-	"vihi-share-link-service/internal/previewcache"
+	"vihi-link-service/internal/previewcache"
 )
 
 const (
 	eventTypePurgeRequested   = "vihi.user.account_deletion.purge_requested"
 	eventTypeCleanupCompleted = "vihi.user.account_deletion.cleanup_completed"
-	serviceName               = "share_link"
+	serviceName               = "link_service"
 	userEventsStream          = "USER_CHAT_EVENTS"
 )
 
@@ -41,7 +41,7 @@ func NewWorker(pool *pgxpool.Pool, cache *previewcache.Cache, servers []string, 
 		servers: servers,
 		token:   token,
 		subject: subject,
-		durable: "vihi-share-link-service-account-deletion",
+		durable: "vihi-link-service-account-deletion",
 	}
 }
 
@@ -49,7 +49,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	if w == nil || w.pool == nil || len(w.servers) == 0 || strings.TrimSpace(w.token) == "" || strings.TrimSpace(w.subject) == "" {
 		return nil
 	}
-	nc, err := nats.Connect(strings.Join(w.servers, ","), nats.Token(w.token), nats.Name("vihi-share-link-service-account-deletion"))
+	nc, err := nats.Connect(strings.Join(w.servers, ","), nats.Token(w.token), nats.Name("vihi-link-service-account-deletion"))
 	if err != nil {
 		return fmt.Errorf("connect nats: %w", err)
 	}
@@ -202,7 +202,7 @@ func publishCleanupCompleted(ctx context.Context, js nats.JetStreamContext, subj
 	body, err := json.Marshal(cloudEvent{
 		SpecVersion: "1.0",
 		Type:        eventTypeCleanupCompleted,
-		Source:      "/services/share-link-service",
+		Source:      "/services/link-service",
 		ID:          eventID,
 		Time:        time.Now().UTC(),
 		Data:        data,

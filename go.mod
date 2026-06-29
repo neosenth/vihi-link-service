@@ -1,4 +1,4 @@
-module vihi-share-link-service
+module vihi-link-service
 
 go 1.25.1
 

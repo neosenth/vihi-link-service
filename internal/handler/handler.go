@@ -25,14 +25,14 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/time/rate"
 
-	"vihi-share-link-service/internal/codegen"
-	"vihi-share-link-service/internal/config"
-	"vihi-share-link-service/internal/events"
-	"vihi-share-link-service/internal/feedclient"
-	"vihi-share-link-service/internal/metrics"
-	"vihi-share-link-service/internal/previewcache"
-	"vihi-share-link-service/internal/repository"
-	"vihi-share-link-service/internal/userclient"
+	"vihi-link-service/internal/codegen"
+	"vihi-link-service/internal/config"
+	"vihi-link-service/internal/events"
+	"vihi-link-service/internal/feedclient"
+	"vihi-link-service/internal/metrics"
+	"vihi-link-service/internal/previewcache"
+	"vihi-link-service/internal/repository"
+	"vihi-link-service/internal/userclient"
 )
 
 // Handler serves HTTP endpoints for short links and redirect.
@@ -267,10 +267,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Write([]byte("ok"))
 			return
 		}
-		if path == "" {
-			h.homepageRedirect(w, r)
-			return
-		}
+		// Apex "/" is owned by vihi-web (the Next marketing site) at the gateway.
+		// If this backend ever receives "/", it is not the marketing host, so let it
+		// fall through to 404 rather than redirecting.
 		// .well-known paths: segment can be ".well-known" or "well-known" depending on normalization
 		wellKnown := parts[0] == "well-known" || parts[0] == ".well-known"
 		if wellKnown && len(parts) == 2 {
@@ -554,18 +553,6 @@ func (h *Handler) validateProfileShareable(ctx context.Context, userID uuid.UUID
 		return errors.New("profile not found or not shareable")
 	}
 	return nil
-}
-
-func (h *Handler) homepageRedirect(w http.ResponseWriter, _ *http.Request) {
-	url := strings.TrimSpace(h.cfg.Share.HomepageRedirectURL)
-	if url == "" {
-		url = "https://neosenth.com"
-	}
-	if !isSafeHTTPURL(url) {
-		url = "https://neosenth.com"
-	}
-	w.Header().Set("Location", url)
-	w.WriteHeader(http.StatusFound)
 }
 
 func (h *Handler) serveContentPreview(w http.ResponseWriter, r *http.Request, contentIDStr string) {

@@ -1,10 +1,10 @@
 # Variables
-BINARY_NAME=share-link-service
+BINARY_NAME=link-service
 MAIN_PATH=cmd/server/main.go
 SDK_MODULE=git.xsenth.com/neosenth/vihi-gen-go
 MIGRATIONS_PATH=migrations
 DATABASE_URL?=postgres://vihi:vihi123@localhost:5432/vihi_share_link_db?sslmode=disable
-DOCKER_IMAGE=cr.xsenth.com/neosenth/vihi-share-link-service
+DOCKER_IMAGE=cr.xsenth.com/neosenth/vihi-link-service
 
 .PHONY: all build run update-sdk tidy clean help test test-cover fmt lint docker-build \
         migrate-up migrate-down migrate-status migrate-create migrate-force migrate-version \

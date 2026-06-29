@@ -27,7 +27,7 @@ func NewPublisher(servers []string, authToken, subjectEvents string) *Publisher 
 	if strings.TrimSpace(authToken) == "" {
 		return &Publisher{}
 	}
-	nc, err := nats.Connect(natsServers, nats.Token(authToken), nats.Name("vihi-share-link-service-publisher"))
+	nc, err := nats.Connect(natsServers, nats.Token(authToken), nats.Name("vihi-link-service-publisher"))
 	if err != nil {
 		return &Publisher{}
 	}
