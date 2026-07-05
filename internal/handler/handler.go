@@ -1586,7 +1586,7 @@ func (h *Handler) buildDesktopInstallModalHTML() string {
 func (h *Handler) buildOpenAppDeepLink(contentID uuid.UUID) string {
 	tmpl := strings.TrimSpace(h.cfg.AppLinks.OpenAppDeepLinkTemplate)
 	if tmpl == "" {
-		tmpl = "vihi://vihi.neosenth.com/v/%s"
+		tmpl = "vihi://vihi.now/v/%s"
 	}
 	if strings.Contains(tmpl, "%s") {
 		return fmt.Sprintf(tmpl, contentID.String())
@@ -1596,7 +1596,7 @@ func (h *Handler) buildOpenAppDeepLink(contentID uuid.UUID) string {
 
 func (h *Handler) buildOpenProfileAppDeepLink(username string) string {
 	parsed, err := url.Parse(strings.TrimSpace(h.cfg.Share.BaseURL))
-	host := "vihi.neosenth.com"
+	host := "vihi.now"
 	if err == nil && parsed != nil && strings.TrimSpace(parsed.Host) != "" {
 		host = strings.TrimSpace(parsed.Host)
 	}

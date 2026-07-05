@@ -17,7 +17,7 @@ import (
 func newTestHandler() *Handler {
 	return New(&config.Config{
 		Share: config.ShareConfig{
-			BaseURL:                 "https://vihi.neosenth.com",
+			BaseURL:                 "https://vihi.now",
 			HomepageRedirectURL:     "https://neosenth.com",
 			RateLimitCreatePerMin:   100,
 			RateLimitRedirectPerMin: 100,
@@ -76,7 +76,7 @@ func TestIsJSONContentTypeAllowsCharset(t *testing.T) {
 }
 
 func TestSanitizePreviewAssetURL(t *testing.T) {
-	fallback := "https://vihi.neosenth.com/public/vihi-logo-280px.png"
+	fallback := "https://vihi.now/public/vihi-logo-280px.png"
 	tests := []struct {
 		name     string
 		raw      string
@@ -116,7 +116,7 @@ func TestSanitizePreviewAssetURL(t *testing.T) {
 func TestPreviewAssetURLAppendsMediaTokenForConfiguredCDN(t *testing.T) {
 	h := New(&config.Config{
 		Share: config.ShareConfig{
-			BaseURL:                 "https://vihi.neosenth.com",
+			BaseURL:                 "https://vihi.now",
 			HomepageRedirectURL:     "https://neosenth.com",
 			RateLimitCreatePerMin:   100,
 			RateLimitRedirectPerMin: 100,
@@ -124,17 +124,17 @@ func TestPreviewAssetURLAppendsMediaTokenForConfiguredCDN(t *testing.T) {
 			MaxCreateBodyBytes:      1024,
 		},
 		Media: config.MediaConfig{
-			CDNDomain:  "media.dev.vihi.neosenth.com",
+			CDNDomain:  "media.vihi.now",
 			AuthSecret: "test-media-secret",
 		},
 	}, nil, nil, nil, nil, nil, nil)
 
 	got := h.previewAssetURL(
-		"https://media.dev.vihi.neosenth.com/avatars/user/avatar.png",
+		"https://media.vihi.now/avatars/user/avatar.png",
 		"",
 	)
 
-	if !strings.HasPrefix(got, "https://media.dev.vihi.neosenth.com/avatars/user/avatar.png?") {
+	if !strings.HasPrefix(got, "https://media.vihi.now/avatars/user/avatar.png?") {
 		t.Fatalf("expected media url with token query, got %q", got)
 	}
 	if !strings.Contains(got, "token=") {
@@ -145,7 +145,7 @@ func TestPreviewAssetURLAppendsMediaTokenForConfiguredCDN(t *testing.T) {
 func TestPreviewAssetURLDoesNotAppendTokenForNonMediaHosts(t *testing.T) {
 	h := New(&config.Config{
 		Share: config.ShareConfig{
-			BaseURL:                 "https://vihi.neosenth.com",
+			BaseURL:                 "https://vihi.now",
 			HomepageRedirectURL:     "https://neosenth.com",
 			RateLimitCreatePerMin:   100,
 			RateLimitRedirectPerMin: 100,
@@ -153,7 +153,7 @@ func TestPreviewAssetURLDoesNotAppendTokenForNonMediaHosts(t *testing.T) {
 			MaxCreateBodyBytes:      1024,
 		},
 		Media: config.MediaConfig{
-			CDNDomain:  "media.dev.vihi.neosenth.com",
+			CDNDomain:  "media.vihi.now",
 			AuthSecret: "test-media-secret",
 		},
 	}, nil, nil, nil, nil, nil, nil)
@@ -171,7 +171,7 @@ func TestBuildOpenProfileAppDeepLinkUsesSharedUsernamePath(t *testing.T) {
 
 	got := h.buildOpenProfileAppDeepLink("rahul.singh")
 
-	if got != "vihi://vihi.neosenth.com/u/rahul.singh" {
+	if got != "vihi://vihi.now/u/rahul.singh" {
 		t.Fatalf("expected username-based app deep link, got %q", got)
 	}
 }
@@ -179,7 +179,7 @@ func TestBuildOpenProfileAppDeepLinkUsesSharedUsernamePath(t *testing.T) {
 func TestAppleAppSiteAssociationIncludesProfilePaths(t *testing.T) {
 	h := New(&config.Config{
 		Share: config.ShareConfig{
-			BaseURL:                 "https://vihi.neosenth.com",
+			BaseURL:                 "https://vihi.now",
 			HomepageRedirectURL:     "https://neosenth.com",
 			RateLimitCreatePerMin:   100,
 			RateLimitRedirectPerMin: 100,
@@ -228,7 +228,7 @@ func TestResolveShortLinkTargetForContentUsesCanonicalPaths(t *testing.T) {
 		t.Fatalf("expected content target to resolve, got error %v", err)
 	}
 
-	if resolved.RedirectURL != "https://vihi.neosenth.com/v/394875f7-34ff-4aeb-bbdd-c6145c0ee808" {
+	if resolved.RedirectURL != "https://vihi.now/v/394875f7-34ff-4aeb-bbdd-c6145c0ee808" {
 		t.Fatalf("unexpected redirect url %q", resolved.RedirectURL)
 	}
 	if resolved.AppPath != "/v/394875f7-34ff-4aeb-bbdd-c6145c0ee808" {
@@ -240,7 +240,7 @@ func TestBuildStoreFallbackURLUsesHomepageRedirectOnDesktop(t *testing.T) {
 	h := newTestHandler()
 
 	got := h.buildStoreFallbackURL(
-		"https://vihi.neosenth.com/v/394875f7-34ff-4aeb-bbdd-c6145c0ee808",
+		"https://vihi.now/v/394875f7-34ff-4aeb-bbdd-c6145c0ee808",
 		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
 	)
 
@@ -253,7 +253,7 @@ func TestBuildPreviewOpenTargetURLUsesFallbackOnDesktop(t *testing.T) {
 	h := newTestHandler()
 
 	got := h.buildPreviewOpenTargetURL(
-		"vihi://vihi.neosenth.com/v/394875f7-34ff-4aeb-bbdd-c6145c0ee808",
+		"vihi://vihi.now/v/394875f7-34ff-4aeb-bbdd-c6145c0ee808",
 		"https://neosenth.com",
 		"Mozilla/5.0 (X11; Linux x86_64)",
 	)

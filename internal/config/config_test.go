@@ -14,7 +14,7 @@ func TestValidateRequiresExplicitShareDependenciesInCluster(t *testing.T) {
 		Service:  ServiceConfig{Port: 8010, MaxHeaderBytes: 1 << 20},
 		Database: DatabaseConfig{User: "user", Password: "secret"},
 		Share: ShareConfig{
-			BaseURL:              "https://dev.vihi.neosenth.com",
+			BaseURL:              "https://vihi.now",
 			MaxCreateBodyBytes:   1 << 20,
 			PreviewCacheTTL:      5,
 			PreviewCacheStaleTTL: 10,
@@ -50,7 +50,7 @@ func TestValidateAllowsClusterShareDependencies(t *testing.T) {
 		Service:  ServiceConfig{Port: 8010, MaxHeaderBytes: 1 << 20},
 		Database: DatabaseConfig{User: "user", Password: "secret"},
 		Share: ShareConfig{
-			BaseURL:              "https://dev.vihi.neosenth.com",
+			BaseURL:              "https://vihi.now",
 			MaxCreateBodyBytes:   1 << 20,
 			PreviewCacheTTL:      5 * 60 * 1e9,
 			PreviewCacheStaleTTL: 10 * 60 * 1e9,

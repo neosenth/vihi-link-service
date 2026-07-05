@@ -1,6 +1,6 @@
 # vihi-link-service
 
-HTTP service for short share links, click stats, and web preview at the share domain (vihi.neosenth.com). Used by the content sharing feature.
+HTTP service for short share links, click stats, and web preview at the share domain (vihi.now). Used by the content sharing feature.
 
 ## API
 
@@ -13,7 +13,7 @@ HTTP service for short share links, click stats, and web preview at the share do
 - **GET /api/short-links/:code/resolve** – Resolves a short code into its canonical web preview URL and in-app path (`/v/:id` or `/u/:username`) for installed-app deep-link handling.
 - **POST /api/short-links** (JSON, authenticated by Bearer token when `SHARE_CREATE_AUTH_ENABLED=true`)
   - Body: `{"content_id": "uuid", "created_by_user_id": "uuid" (optional)}`
-  - Response: `{"short_code": "abc12xyz", "short_url": "https://vihi.neosenth.com/s/abc12xyz"}`
+  - Response: `{"short_code": "abc12xyz", "short_url": "https://vihi.now/s/abc12xyz"}`
 - **GET /health** – 200 OK (liveness/readiness).
 - **GET /.well-known/assetlinks.json** – Android App Links verification (served from `public/well-known/assetlinks.json`; falls back to config if file missing).
 - **GET /.well-known/apple-app-site-association** – iOS App Links verification (JSON; empty details if not configured).
