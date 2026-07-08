@@ -4,12 +4,12 @@ go 1.25.1
 
 require (
 	connectrpc.com/connect v1.20.0
-	git.xsenth.com/neosenth/vihi-gen-go v0.0.195
 	github.com/golang-jwt/jwt/v5 v5.3.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.5.5
 	github.com/joho/godotenv v1.5.1
 	github.com/nats-io/nats.go v1.49.0
+	github.com/neosenth/vihi-gen-go v0.0.214
 	github.com/redis/go-redis/v9 v9.18.0
 	golang.org/x/net v0.47.0
 	golang.org/x/time v0.14.0
