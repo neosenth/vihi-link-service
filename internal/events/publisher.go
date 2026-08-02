@@ -24,10 +24,11 @@ func NewPublisher(servers []string, authToken, subjectEvents string) *Publisher 
 	if natsServers == "" {
 		return &Publisher{}
 	}
-	if strings.TrimSpace(authToken) == "" {
-		return &Publisher{}
+	natsOpts := []nats.Option{nats.Name("vihi-link-service-publisher")}
+	if token := strings.TrimSpace(authToken); token != "" {
+		natsOpts = append(natsOpts, nats.Token(token))
 	}
-	nc, err := nats.Connect(natsServers, nats.Token(authToken), nats.Name("vihi-link-service-publisher"))
+	nc, err := nats.Connect(natsServers, natsOpts...)
 	if err != nil {
 		return &Publisher{}
 	}

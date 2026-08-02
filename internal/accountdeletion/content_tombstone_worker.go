@@ -44,10 +44,14 @@ func NewContentTombstoneWorker(pool *pgxpool.Pool, cache *previewcache.Cache, se
 }
 
 func (w *ContentTombstoneWorker) Start(ctx context.Context) error {
-	if w == nil || w.pool == nil || len(w.servers) == 0 || strings.TrimSpace(w.token) == "" || strings.TrimSpace(w.subject) == "" {
+	if w == nil || w.pool == nil || len(w.servers) == 0 || strings.TrimSpace(w.subject) == "" {
 		return nil
 	}
-	nc, err := nats.Connect(strings.Join(w.servers, ","), nats.Token(w.token), nats.Name("vihi-link-service-content-tombstone-cleanup"))
+	natsOpts := []nats.Option{nats.Name("vihi-link-service-content-tombstone-cleanup")}
+	if token := strings.TrimSpace(w.token); token != "" {
+		natsOpts = append(natsOpts, nats.Token(token))
+	}
+	nc, err := nats.Connect(strings.Join(w.servers, ","), natsOpts...)
 	if err != nil {
 		return fmt.Errorf("connect nats: %w", err)
 	}

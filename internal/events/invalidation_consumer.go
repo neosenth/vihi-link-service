@@ -30,10 +30,14 @@ func NewInvalidationConsumer(servers []string, authToken, subjectEvents, durable
 		return &InvalidationConsumer{}
 	}
 	natsServers := strings.Join(servers, ",")
-	if natsServers == "" || strings.TrimSpace(authToken) == "" {
+	if natsServers == "" {
 		return &InvalidationConsumer{}
 	}
-	nc, err := nats.Connect(natsServers, nats.Token(authToken), nats.Name("vihi-link-cache-invalidator"))
+	natsOpts := []nats.Option{nats.Name("vihi-link-cache-invalidator")}
+	if token := strings.TrimSpace(authToken); token != "" {
+		natsOpts = append(natsOpts, nats.Token(token))
+	}
+	nc, err := nats.Connect(natsServers, natsOpts...)
 	if err != nil {
 		slog.Warn("cache invalidator NATS connect failed", "error", err)
 		return &InvalidationConsumer{}
