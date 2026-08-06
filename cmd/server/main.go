@@ -43,10 +43,6 @@ func main() {
 		log.Fatalf("database: %v", err)
 	}
 	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
-		log.Fatalf("database ping: %v", err)
-	}
-	slog.Info("Connected to database")
 
 	repo := repository.New(pool)
 	var feedClient *feedclient.Client
@@ -167,17 +163,18 @@ func connectDB(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("parse db config: %w", err)
 	}
 	poolCfg.MaxConns = int32(cfg.Database.MaxOpenConns)
-	poolCfg.MinConns = int32(cfg.Database.MaxIdleConns)
+	// MinConns stays 0: pgxpool eagerly opens MinConns connections in the
+	// background, which would wake Postgres at boot even with no ping.
+	poolCfg.MinConns = 0
 	poolCfg.MaxConnLifetime = cfg.Database.ConnMaxLifetime
 	poolCfg.MaxConnIdleTime = cfg.Database.ConnMaxIdleTime
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		return nil, err
 	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("database ping: %w", err)
-	}
+	// No startup ping: on scale-to-zero a ping here means every bot that
+	// cold-starts the container wakes Postgres before anyone asked for data.
+	// The pool dials on first real query. See LAZY_DB_PLAN.md.
 	return pool, nil
 }
 
